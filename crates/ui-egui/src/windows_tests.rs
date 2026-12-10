@@ -300,7 +300,7 @@ fn an_emptied_window_forgets_its_ime_context() {
     let w = crate::control::handle(&mut app, &ctx, "window.new", &json!({"index": 0})).unwrap()["window"].as_u64().unwrap();
     frame(&ctx, &mut app, false);
     let vp = crate::windows::viewport(w);
-    let target = ImeTarget::new(Id::unique("lantern-fig.test.ime"), 3);
+    let target = ImeTarget::new(Id::unique("lantern_fig.test.ime"), 3);
     let observe = |tracker: &mut ImeContextTracker| {
         let text = "a";
         let observation = ImeObservation::new(1, 1, target).purpose(IMEPurpose::Normal).committed(Some(CommittedText::new(text, 1, 1)));

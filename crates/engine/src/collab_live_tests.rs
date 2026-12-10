@@ -367,7 +367,7 @@ fn confined_reconnect_reaches_only_an_allowed_server() {
     let roots = |server: &str| {
         Arc::new(crate::file_access::Roots::new(&[], &[dir.to_string_lossy().into_owned()]).unwrap().with_allowed_servers(vec![server.into()]))
     };
-    let (allowed, other) = (roots("127.0.0.1:47900"), roots("lantern-fig.example.com"));
+    let (allowed, other) = (roots("127.0.0.1:47900"), roots("lantern_fig.example.com"));
     let mut room = Room::new(base(), 1, 7);
     room.people[0].script.lock().unwrap().automation_join_allowed = true;
     room.disconnect(0);

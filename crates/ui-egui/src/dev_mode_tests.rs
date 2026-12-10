@@ -319,7 +319,7 @@ fn an_unfinished_group_edit_stays_with_its_document() {
     let enter = |pressed| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
     u.frame(vec![enter(true), enter(false)]);
     idle(&mut u, 2);
-    let group = u.app.session.doc().unwrap().node(b).unwrap().plugin_data.get("lantern-fig.viewportGroup").cloned();
+    let group = u.app.session.doc().unwrap().node(b).unwrap().plugin_data.get("lantern_fig.viewportGroup").cloned();
     assert_ne!(group.as_deref(), Some("Alpha"), "the other document's edit didn't land here");
 }
 

@@ -1120,7 +1120,7 @@ fn ime_target(app: &FigApp) -> Option<ImeTarget> {
         return None;
     }
     // Document and node only: caret, selection, text, revision and geometry are ordinary updates.
-    let owner = egui::Id::unique(("lantern-fig.ime.text", ds.uid, te.id.0));
+    let owner = egui::Id::unique(("lantern_fig.ime.text", ds.uid, te.id.0));
     Some(ImeTarget::new(owner, te.editing_session))
 }
 

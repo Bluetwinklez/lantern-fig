@@ -415,7 +415,7 @@ fn bitmap_brightness_adds_after_contrast() {
         for v in [0.1, 0.4, 0.6, 0.9] {
             let lantern_fig = (v * e - 0.5) * c + 0.5;
             let sketch = (v - 0.5) * contrast + 0.5 + brightness;
-            assert!((lantern_fig - sketch).abs() < 1e-4, "{brightness} {contrast} at {v}: {lantern-fig} vs {sketch}");
+            assert!((lantern_fig - sketch).abs() < 1e-4, "{brightness} {contrast} at {v}: {lantern_fig} vs {sketch}");
         }
     }
 }

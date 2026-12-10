@@ -42,7 +42,7 @@ fn hosts_can_be_v6_or_names() {
 #[test]
 fn server_links_carry_tls_and_a_path() {
     // A server behind a TLS reverse proxy, under a path: the server= form.
-    let i = Invite { server: Endpoint { host: "lantern-fig.example.com:443".into(), path: "/live/".into(), secure: true, cert: None }, ..invite() };
+    let i = Invite { server: Endpoint { host: "lantern_fig.example.com:443".into(), path: "/live/".into(), secure: true, cert: None }, ..invite() };
     assert_eq!(i.link(), format!("lantern-fig://join?server=wss://lantern-fig.example.com:443/live/&file=0123456789abcdef&token={TOKEN}"));
     assert_eq!(i.url(), format!("wss://lantern-fig.example.com:443/live/?file=0123456789abcdef&token={TOKEN}"));
     assert_eq!(i.endpoint(), "wss://lantern-fig.example.com:443/live/");

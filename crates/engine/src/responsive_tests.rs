@@ -225,9 +225,9 @@ fn stored_values_that_arent_marks_are_left_out() {
     let mut s = session();
     let f = frame(&mut s, "Home", 1440);
     let odd = frame(&mut s, "Odd", 800);
-    s.execute("node.set", &json!({"ids": [odd], "props": {"pluginData": {"lantern-fig.viewport": "watch"}}})).unwrap();
+    s.execute("node.set", &json!({"ids": [odd], "props": {"pluginData": {"lantern_fig.viewport": "watch"}}})).unwrap();
     let long = "g".repeat(500);
-    s.execute("node.set", &json!({"ids": [f], "props": {"pluginData": {"lantern-fig.viewport": "desktop", "lantern-fig.viewportGroup": long}}})).unwrap();
+    s.execute("node.set", &json!({"ids": [f], "props": {"pluginData": {"lantern_fig.viewport": "desktop", "lantern_fig.viewportGroup": long}}})).unwrap();
     let v = s.execute("responsive.list", &json!({})).unwrap();
     let versions = v["versions"].as_array().unwrap();
     assert_eq!(versions.len(), 1, "{v}");

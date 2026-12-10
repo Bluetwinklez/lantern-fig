@@ -245,7 +245,7 @@ impl eframe::App for App {
 }
 
 /// The Windows taskbar identity of the Nightly: distinct from stable's, so both can be open.
-const NIGHTLY_WINDOW_ID: &str = "io.github.bluetwinklez.lantern-fig.nightly-v1";
+const NIGHTLY_WINDOW_ID: &str = "io.github.bluetwinklez.lantern_fig.nightly-v1";
 
 /// The window and Wayland/X11 app id: the Nightly's own, so its window is not the stable app's.
 fn window_app_id() -> &'static str {

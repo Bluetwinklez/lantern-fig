@@ -11,10 +11,10 @@ const LOADING_ID: &str = "lantern_fig_loading";
 /// What the page shows once it stopped on an internal error (styled in `index.html`).
 const STOPPED_ID: &str = "lantern_fig_stopped";
 /// The local storage key your name is kept under ([`crate::kept`]).
-const NAME_KEY: &str = "lantern-fig.userName";
+const NAME_KEY: &str = "lantern_fig.userName";
 /// The local storage key the recovery copies are kept under ([`crate::recovery`]): a JSON list of
 /// base64 `.figcraft` files.
-const RECOVERY_KEY: &str = "lantern-fig.recovery";
+const RECOVERY_KEY: &str = "lantern_fig.recovery";
 
 thread_local! {
     /// The files with unsaved changes as of the last frame, for the panic hook ([`crate::recovery`]).

@@ -16,9 +16,9 @@ use crate::params::{get, req_targets};
 use crate::{Result, Session, bad, spec};
 
 /// Layer data key: which version of a design a frame is.
-pub const VIEWPORT_KEY: &str = "lantern-fig.viewport";
+pub const VIEWPORT_KEY: &str = "lantern_fig.viewport";
 /// Layer data key: which design it is a version of.
-pub const GROUP_KEY: &str = "lantern-fig.viewportGroup";
+pub const GROUP_KEY: &str = "lantern_fig.viewportGroup";
 /// The annotation category responsive rules go in.
 pub const RULES_CATEGORY: &str = "Responsive";
 /// The versions a frame can be.

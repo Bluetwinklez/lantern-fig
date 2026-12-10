@@ -10,7 +10,7 @@ pub const APP_ID: &str = "lantern-fig";
 pub const DISPLAY_NAME: &str = "Lantern Fig";
 pub const STABLE_DIR_NAMES: &[&str] = &["Lantern Fig", "lantern-fig"];
 pub const STABLE_PACKAGE_ID: &str = "io.github.bluetwinklez.lantern-fig";
-pub const NIGHTLY_PACKAGE_ID: &str = "io.github.bluetwinklez.lantern-fig.nightly";
+pub const NIGHTLY_PACKAGE_ID: &str = "io.github.bluetwinklez.lantern_fig.nightly";
 pub const FORBIDDEN_ENV_VARS: &[&str] = &["LANTERN_FIG_CONFIG_DIR"];
 /// The portable marker Lantern Fig already uses (`lantern_settings::Portable::DEFAULT`): a `portable`
 /// file beside the executable keeps settings in `config/` beside it.
