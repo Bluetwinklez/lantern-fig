@@ -1328,7 +1328,7 @@ fn enabled_libraries(app: &mut FigApp, ui: &mut Ui, w: f32, doc: &Document) {
         });
     }
     if add && !crate::menus::dev_mode_refuses(app, ADD) {
-        app.pick_open(tr("Add library"), &["lantern-fig"], |app, p| {
+        app.pick_open(tr("Add library"), &["figcraft"], |app, p| {
             if let Some(r) = app.run(ADD, json!({"path": p.to_string_lossy()})) {
                 added(app, &r);
             }

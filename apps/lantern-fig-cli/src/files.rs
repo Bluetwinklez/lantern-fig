@@ -129,7 +129,7 @@ pub(crate) fn export_writes_xml(format: Option<&str>, out: &str) -> bool {
 /// Whether writing a document to `out` reports what it leaves out (.fig, .penpot) or keeps
 /// everything (.figcraft), so `--strict` has something to hold it to.
 pub(crate) fn save_reports_losses(out: &str) -> bool {
-    matches!(ext(out).as_str(), "lantern-fig" | "fig" | "penpot")
+    matches!(ext(out).as_str(), "figcraft" | "fig" | "penpot")
 }
 
 /// What writing `out` left out or changed: a note each on stderr or, when `strict`, the failure that
@@ -148,7 +148,7 @@ fn notes(out: &str, warnings: Vec<String>, strict: bool, io: &mut Io) -> CliResu
 /// the format would leave something out.
 pub fn write_doc(doc: &Document, page: NodeId, out: &str, strict: bool, io: &mut Io) -> CliResult<()> {
     let e = ext(out);
-    if e == "lantern-fig" {
+    if e == "figcraft" {
         if let Some(dir) = Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
             lantern_fig_engine::file_access::create_dir_all(dir).map_err(|e| CliError::Failed(e.to_string()))?;
         }
@@ -554,7 +554,7 @@ pub fn run_script(script: &str, input: Option<&str>, out: Option<&str>, strict: 
     if let Some(out) = out {
         let ds = s.ds().map_err(|e| CliError::Failed(e.to_string()))?;
         refuse_dropping_images_from_script(input.map(|input| (input, input_images_left_out)), ds, out)?;
-        if ext(out) == "lantern-fig" {
+        if ext(out) == "figcraft" {
             // Through the engine, so the version history is kept.
             write(out, &lantern_fig_engine::cmd::file::file_bytes_at(ds, out).map_err(|e| CliError::Failed(e.to_string()))?)?;
         } else {
@@ -569,7 +569,7 @@ pub fn run_script(script: &str, input: Option<&str>, out: Option<&str>, strict: 
 /// `figcraft.connect.json`) says, and save it in place unless `dry_run`. Prints what was linked;
 /// entries that were skipped are warnings on stderr, and linking nothing fails (exit code 1).
 pub fn connect_publish(file: &str, mappings: &str, dry_run: bool, io: &mut Io) -> CliResult<i32> {
-    if ext(file) != "lantern-fig" {
+    if ext(file) != "figcraft" {
         return Err(CliError::Usage(format!("{file}: connect publish saves code links in a .figcraft file")));
     }
     let mut s = Session::empty();

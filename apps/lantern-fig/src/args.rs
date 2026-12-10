@@ -51,7 +51,7 @@ impl Args {
 
 /// An invite link rather than a file (`lantern-fig:` links, in any case).
 pub fn is_invite(arg: &str) -> bool {
-    arg.get(..9).is_some_and(|s| s.eq_ignore_ascii_case("lantern-fig:"))
+    arg.get(..12).is_some_and(|s| s.eq_ignore_ascii_case("lantern-fig:"))
 }
 
 /// The path a local `file://` URL names (`%XX` escapes decoded); `None` for anything else.

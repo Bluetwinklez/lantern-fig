@@ -79,7 +79,7 @@ fn expected_picker() -> Vec<(String, String, Vec<String>)> {
 
 /// The Save as picker suggesting `name` with the native extension.
 fn picker_named(name: &str) -> Vec<(String, String, Vec<String>)> {
-    vec![("Save as".into(), format!("{name}.figcraft"), vec!["lantern-fig".into(), "fig".into()])]
+    vec![("Save as".into(), format!("{name}.figcraft"), vec!["figcraft".into(), "fig".into()])]
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn saving_legacy_fig_paths_keeps_the_success_toast_and_original_source_bytes() {
 #[test]
 fn failed_writes_surface_the_engine_error_and_keep_the_document_dirty() {
     let temp = Temp::new();
-    for extension in ["lantern-fig", "fig"] {
+    for extension in ["figcraft", "fig"] {
         let path = temp.path(&format!("missing/copy.{extension}"));
         let (mut app, _) = app(Some(path.clone()));
         let before = app.session.doc().unwrap().clone();

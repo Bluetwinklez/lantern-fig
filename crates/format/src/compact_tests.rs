@@ -226,7 +226,7 @@ fn cyclic_source_pointers_fall_back_on_encode_and_are_rejected_on_decode() {
     assert_docs_exact(&doc, &back);
 
     // Hand-crafted cyclic mirror JSON is rejected cleanly.
-    let cyclic = r#"{"format":"lantern-fig","version":1,"imageIndex":[],"name":"C","pages":[1],"next_id":4,"nodes":{
+    let cyclic = r#"{"format":"figcraft","version":1,"imageIndex":[],"name":"C","pages":[1],"next_id":4,"nodes":{
         "1":{"id":1,"name":"Page","type":"page","width":0.0,"height":0.0,"children":[2,3]},
         "2":{"mirror":true,"id":2,"source":3,"parent":1},
         "3":{"mirror":true,"id":3,"source":2,"parent":1}
@@ -234,13 +234,13 @@ fn cyclic_source_pointers_fall_back_on_encode_and_are_rejected_on_decode() {
     assert!(matches!(from_json(cyclic), Err(FormatError::Corrupt(_))));
 
     // Self-mirror and missing source are rejected cleanly.
-    let self_mirror = r#"{"format":"lantern-fig","version":1,"imageIndex":[],"name":"C","pages":[1],"next_id":3,"nodes":{
+    let self_mirror = r#"{"format":"figcraft","version":1,"imageIndex":[],"name":"C","pages":[1],"next_id":3,"nodes":{
         "1":{"id":1,"name":"Page","type":"page","width":0.0,"height":0.0,"children":[2]},
         "2":{"mirror":true,"id":2,"source":2,"parent":1}
     }}"#;
     assert!(matches!(from_json(self_mirror), Err(FormatError::Corrupt(_))));
 
-    let missing_source = r#"{"format":"lantern-fig","version":1,"imageIndex":[],"name":"C","pages":[1],"next_id":3,"nodes":{
+    let missing_source = r#"{"format":"figcraft","version":1,"imageIndex":[],"name":"C","pages":[1],"next_id":3,"nodes":{
         "1":{"id":1,"name":"Page","type":"page","width":0.0,"height":0.0,"children":[2]},
         "2":{"mirror":true,"id":2,"source":999,"parent":1}
     }}"#;
@@ -249,13 +249,13 @@ fn cyclic_source_pointers_fall_back_on_encode_and_are_rejected_on_decode() {
 
 #[test]
 fn invalid_vector_refs_and_amplification_bombs_are_rejected() {
-    let bad_ref = r#"{"format":"lantern-fig","version":1,"imageIndex":[],"name":"V","pages":[1],"next_id":3,"vectors":[],"nodes":{
+    let bad_ref = r#"{"format":"figcraft","version":1,"imageIndex":[],"name":"V","pages":[1],"next_id":3,"vectors":[],"nodes":{
         "1":{"id":1,"name":"Page","type":"page","width":0.0,"height":0.0,"children":[2]},
         "2":{"id":2,"name":"Bad","type":"vector","vectorRef":0,"parent":1,"width":10.0,"height":10.0}
     }}"#;
     assert!(matches!(from_json(bad_ref), Err(FormatError::Corrupt(_))));
 
-    let both_net_and_ref = r#"{"format":"lantern-fig","version":1,"imageIndex":[],"name":"V","pages":[1],"next_id":3,"vectors":[{"vertices":[],"segments":[],"regions":[]}],"nodes":{
+    let both_net_and_ref = r#"{"format":"figcraft","version":1,"imageIndex":[],"name":"V","pages":[1],"next_id":3,"vectors":[{"vertices":[],"segments":[],"regions":[]}],"nodes":{
         "1":{"id":1,"name":"Page","type":"page","width":0.0,"height":0.0,"children":[2]},
         "2":{"id":2,"name":"Bad","type":"vector","vectorRef":0,"network":{"vertices":[],"segments":[],"regions":[]},"parent":1,"width":10.0,"height":10.0}
     }}"#;
@@ -274,7 +274,7 @@ fn invalid_vector_refs_and_amplification_bombs_are_rejected() {
     assert_eq!(loaded.node_count(), doc.node_count());
 
     // Unicode-escaped `"vector\u0052ef"` is still routed through the compact parser.
-    let escaped = r#"{"format":"lantern-fig","version":1,"imageIndex":[],"name":"Esc","pages":[1],"next_id":3,"vectors":[{"vertices":[{"x":0.0,"y":0.0}],"segments":[],"regions":[]}],"nodes":{
+    let escaped = r#"{"format":"figcraft","version":1,"imageIndex":[],"name":"Esc","pages":[1],"next_id":3,"vectors":[{"vertices":[{"x":0.0,"y":0.0}],"segments":[],"regions":[]}],"nodes":{
         "1":{"id":1,"name":"Page","type":"page","width":0.0,"height":0.0,"children":[2]},
         "2":{"id":2,"name":"V","type":"vector","vector\u0052ef":0,"parent":1,"width":10.0,"height":10.0}
     }}"#;

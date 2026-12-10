@@ -461,7 +461,7 @@ pub fn recover_all(root: &Path, s: &mut Session) -> Recovered {
     let mut out = Recovered::default();
     let Ok(entries) = std::fs::read_dir(root) else { return out };
     let mut open = |file: &Path, lock: Option<&Arc<File>>, s: &mut Session| {
-        if file.extension().is_none_or(|e| e != "lantern-fig") {
+        if file.extension().is_none_or(|e| e != "figcraft") {
             return;
         }
         // One of your online files comes back from its server, its copy kept until then.
@@ -512,7 +512,7 @@ pub fn recover_all(root: &Path, s: &mut Session) -> Recovered {
             }
         }
         // The notes go with their copies (one whose copy stays, stays with it).
-        for f in files.iter().filter(|f| f.extension().is_some_and(|e| e == ONLINE) && !f.with_extension("lantern-fig").exists()) {
+        for f in files.iter().filter(|f| f.extension().is_some_and(|e| e == ONLINE) && !f.with_extension("figcraft").exists()) {
             let _ = std::fs::remove_file(f);
         }
         // Empty now unless a copy couldn't be read, or is kept (its lock held).

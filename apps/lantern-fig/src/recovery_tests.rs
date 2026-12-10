@@ -47,7 +47,7 @@ fn copies_follow_saves_and_a_normal_quit_leaves_nothing() {
     r.write(&s, true);
     let dir = std::fs::read_dir(&root).unwrap().flatten().next().unwrap().path();
     let copies =
-        |d: &std::path::Path| std::fs::read_dir(d).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "lantern-fig")).count();
+        |d: &std::path::Path| std::fs::read_dir(d).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "figcraft")).count();
     assert_eq!(copies(&dir), 1);
     // Saved: the copy goes.
     s.ds_mut().unwrap().mark_saved();
@@ -76,7 +76,7 @@ fn crashed(s: &Session, root: &std::path::Path) -> std::path::PathBuf {
 }
 
 fn copies_in(d: &std::path::Path) -> usize {
-    std::fs::read_dir(d).map_or(0, |d| d.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "lantern-fig")).count())
+    std::fs::read_dir(d).map_or(0, |d| d.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "figcraft")).count())
 }
 
 /// The next start: the copies come back, and this run's recovery keeps them until it covers them.
@@ -260,7 +260,7 @@ fn copies_keep_the_version_history_and_branches() {
 /// The one copy under `root` (the run's folder), read back.
 fn copy(root: &std::path::Path) -> lantern_fig_format::Loaded {
     let dir = std::fs::read_dir(root).unwrap().flatten().next().unwrap().path();
-    let file = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|f| f.extension().is_some_and(|e| e == "lantern-fig")).unwrap();
+    let file = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|f| f.extension().is_some_and(|e| e == "figcraft")).unwrap();
     lantern_fig_format::load_bytes_with_versions(&std::fs::read(file).unwrap()).unwrap()
 }
 
@@ -399,7 +399,7 @@ fn an_emergency_save_waits_for_the_write_in_flight_and_copies_the_newest_revisio
 /// The files named `*.figcraft` in the run folder under `root`.
 fn copy_count(root: &std::path::Path) -> usize {
     let Some(dir) = std::fs::read_dir(root).unwrap().flatten().next().map(|e| e.path()) else { return 0 };
-    std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "lantern-fig")).count()
+    std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "figcraft")).count()
 }
 
 /// A folder at the path of `s`'s first document's copy in the run folder under `root`.

@@ -49,7 +49,7 @@ fn moved(base: &Document, ids: &[NodeId]) -> Document {
 fn moving_layers_of_the_examples_matches_a_full_normalise() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut paths: Vec<_> =
-        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "lantern-fig")).collect();
+        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "figcraft")).collect();
     paths.sort();
     assert!(!paths.is_empty());
     for p in paths {

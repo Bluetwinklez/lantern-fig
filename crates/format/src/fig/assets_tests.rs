@@ -810,7 +810,7 @@ fn strokes_wider_on_one_side_are_written_as_their_outline_and_come_back_as_strok
     assert!(line["fillGeometry"].is_array() && line["vectorData"].is_object());
     assert_eq!(line["transform"]["m02"], 20.0);
     let kept = &line["pluginData"][0];
-    assert_eq!((kept["pluginID"].as_str(), kept["key"].as_str()), (Some("lantern-fig"), Some("stroke")));
+    assert_eq!((kept["pluginID"].as_str(), kept["key"].as_str()), (Some("figcraft"), Some("stroke")));
     assert!(kept["value"].as_str().unwrap().contains("width_profile"));
     // Our own import gets the line and its stroke back.
     let (bytes, warnings) = export(&doc, None).unwrap();

@@ -18,7 +18,7 @@ use crate::cmd::file::{export_file, load_path};
 fn examples() -> Vec<(String, Document, Vec<NodeId>)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut paths: Vec<_> =
-        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "lantern-fig")).collect();
+        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "figcraft")).collect();
     paths.sort();
     paths
         .into_iter()

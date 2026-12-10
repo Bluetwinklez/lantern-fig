@@ -632,7 +632,7 @@ impl<'d> Exporter<'d> {
 }
 
 /// The plugin id and key under which a layer written as an outline keeps what it was.
-pub(super) const STASH: (&str, &str) = ("lantern-fig", "stroke");
+pub(super) const STASH: (&str, &str) = ("figcraft", "stroke");
 
 /// An image's name in the file: the SHA-1 of its bytes (lowercase hex). Paints refer to images by
 /// these 20 bytes, and readers reject other hash lengths (the document's own SHA-256 key is not

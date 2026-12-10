@@ -148,7 +148,7 @@ fn a_text_styles_paragraph_values_come_back_from_a_fig_file() {
 fn every_example_keeps_its_variables_and_styles() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let Ok(files) = std::fs::read_dir(dir) else { return };
-    for p in files.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "lantern-fig")) {
+    for p in files.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "figcraft")) {
         let mut s = Session::new();
         run(&mut s, "file.open", json!({"path": p.to_string_lossy()}));
         let before = outline(s.doc().unwrap());
