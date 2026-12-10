@@ -97,7 +97,7 @@ fn junk_tokens_never_panic() {
         json!({"a": {"$value": "{a}"}}),
         json!({"a": {"$value": "{}"}, "b": {"$value": "{b.c}"}}),
         json!({"a": {"$type": 7, "$value": [1, 2]}, "$extensions": 3}),
-        json!({"a": {"$extensions": {"io.github.bluetwinklez.lantern-fig": {"modes": [1, "", "x", "x"]}}, "t": {"$value": 1}}}),
+        json!({"a": {"$extensions": {"ai.storyteller.figcraft": {"modes": [1, "", "x", "x"]}}, "t": {"$value": 1}}}),
         json!({"g": {"$root": {"$value": 1}, "$root2": {"$value": 2}}}),
         deep,
     ] {

@@ -89,7 +89,7 @@ fn installing_another_version_does_not_reflow_fixed_width_text() {
         text.auto_resize = TextAutoResize::None;
         crate::layout(&text, Some(width), Some(36.0))
     };
-    let before: Vec<_> = [("Photo", 74.0), ("Lantern", 63.0)].into_iter().map(|(s, w)| layout(s, w)).collect();
+    let before: Vec<_> = [("Photo", 74.0), ("Frame", 63.0)].into_iter().map(|(s, w)| layout(s, w)).collect();
     for l in &before {
         assert_eq!(l.lines.len(), 1);
         assert_eq!(l.lines[0].char_end, 5);
@@ -99,7 +99,7 @@ fn installing_another_version_does_not_reflow_fixed_width_text() {
     }
     let face = || Face::from_bytes(FontBytes::Shared(Arc::new(installed.clone())), 0, Some(family), Some("Semi Bold")).expect("synthetic face");
     super::db().write().unwrap().add(face());
-    for ((word, width), old) in [("Photo", 74.0), ("Lantern", 63.0)].into_iter().zip(before) {
+    for ((word, width), old) in [("Photo", 74.0), ("Frame", 63.0)].into_iter().zip(before) {
         let after = layout(word, width);
         assert_eq!(after.lines.len(), 1, "installed metrics must not wrap {word}");
         assert_eq!(after.lines[0].char_end, 5);
@@ -109,7 +109,7 @@ fn installing_another_version_does_not_reflow_fixed_width_text() {
     // Explicitly loading that same version still chooses its metrics and demonstrates that the
     // fixture really exercises wrapping rather than ignoring the second face.
     super::db().write().unwrap().add_loaded(face());
-    for (word, width) in [("Photo", 74.0), ("Lantern", 63.0)] {
+    for (word, width) in [("Photo", 74.0), ("Frame", 63.0)] {
         let loaded = layout(word, width);
         assert_eq!(loaded.lines.len(), 2, "explicitly chosen wide metrics wrap {word}");
         assert!(loaded.lines[0].char_end < 5);

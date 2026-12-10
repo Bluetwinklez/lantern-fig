@@ -42,7 +42,7 @@ fn hosts_can_be_v6_or_names() {
 #[test]
 fn server_links_carry_tls_and_a_path() {
     // A server behind a TLS reverse proxy, under a path: the server= form.
-    let i = Invite { server: Endpoint { host: "lantern_fig.example.com:443".into(), path: "/live/".into(), secure: true, cert: None }, ..invite() };
+    let i = Invite { server: Endpoint { host: "lantern-fig.example.com:443".into(), path: "/live/".into(), secure: true, cert: None }, ..invite() };
     assert_eq!(i.link(), format!("lantern-fig://join?server=wss://lantern-fig.example.com:443/live/&file=0123456789abcdef&token={TOKEN}"));
     assert_eq!(i.url(), format!("wss://lantern-fig.example.com:443/live/?file=0123456789abcdef&token={TOKEN}"));
     assert_eq!(i.endpoint(), "wss://lantern-fig.example.com:443/live/");
@@ -67,7 +67,7 @@ fn an_automation_server_allowlist_matches_the_parsed_origin_and_path_prefix() {
     let allowed = vec!["wss://lantern-fig.example.com/team/".to_string()];
     let invite = |server: &str| Invite { server: Endpoint::parse(server).unwrap().0, ..invite() }.link();
 
-    assert!(net.automation_join_allowed(&invite("wss://LANTERN_FIG.example.com/team/live/"), &allowed));
+    assert!(net.automation_join_allowed(&invite("wss://LANTERN-FIG.example.com/team/live/"), &allowed));
     assert!(net.automation_join_allowed(&invite("wss://lantern-fig.example.com/team/"), &allowed));
     assert!(!net.automation_join_allowed(&invite("wss://lantern-fig.example.com/teams/"), &allowed));
     assert!(!net.automation_join_allowed(&invite("wss://lantern-fig.example.com/team/../outside/"), &allowed));
@@ -83,7 +83,7 @@ fn an_automation_server_allowlist_matches_the_parsed_origin_and_path_prefix() {
     assert!(!net.automation_join_allowed(&invite("wss://lantern-fig.example.com/team/"), &["wss://lantern-fig.example.com/team/?key=secret".to_string()]));
 
     // Publishing: the same match on the server's address, whose own key doesn't change it.
-    assert!(net.automation_server_allowed("wss://LANTERN_FIG.example.com/team/live/?key=secret", &allowed));
+    assert!(net.automation_server_allowed("wss://LANTERN-FIG.example.com/team/live/?key=secret", &allowed));
     assert!(net.automation_server_allowed("wss://lantern-fig.example.com/team/", &allowed));
     for server in [
         "wss://lantern-fig.example.com/teams/",

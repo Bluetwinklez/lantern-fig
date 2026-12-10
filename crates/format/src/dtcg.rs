@@ -17,7 +17,7 @@ use lantern_fig_doc::{Collection, Mode, Variable, VariableType, VariableValue, V
 use serde_json::{Map, Value, json};
 
 /// The `$extensions` key Lantern Fig keeps modes and the types DTCG lacks under.
-pub const EXTENSION: &str = "io.github.bluetwinklez.lantern-fig";
+pub const EXTENSION: &str = "ai.storyteller.figcraft";
 /// How deep groups are read.
 const MAX_DEPTH: usize = 32;
 /// How many warnings a read lists one by one.

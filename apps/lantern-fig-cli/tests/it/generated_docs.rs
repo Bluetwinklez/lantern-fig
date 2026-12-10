@@ -41,7 +41,7 @@ fn completions_name_the_cli_its_subcommands_and_options() -> std::io::Result<()>
     let temp = tmp("completions")?;
     let dir = temp.path();
     generator::generate(dir)?;
-    for name in ["lantern-fig-cli.bash", "lantern-fig-cli.elv", "lantern-fig-cli.fish", "_lantern_fig-cli.ps1", "_lantern_fig-cli"] {
+    for name in ["lantern-fig-cli.bash", "lantern-fig-cli.elv", "lantern-fig-cli.fish", "_lantern-fig-cli.ps1", "_lantern-fig-cli"] {
         let text = fs::read_to_string(dir.join(name))?;
         for word in [
             "lantern-fig-cli",

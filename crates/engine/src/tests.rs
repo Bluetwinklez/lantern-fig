@@ -701,9 +701,9 @@ fn find_replace_matches_and_replaces_case_insensitively() {
 #[test]
 fn find_replace_changing_only_the_case_replaces_every_occurrence() {
     let mut s = sess();
-    let t = id(&s.execute("text.create", &json!({"text": "lantern-fig and LANTERN_FIG, lantern-fig", "x": 0, "y": 0})).unwrap());
-    let f = id(&s.execute("frame.create", &json!({"x": 0, "y": 80, "width": 50, "height": 50, "name": "lantern-fig / lantern-fig"})).unwrap());
-    s.execute("edit.findReplace", &json!({"find": "lantern-fig", "replace": "Lantern Fig", "layerNames": true})).unwrap();
+    let t = id(&s.execute("text.create", &json!({"text": "lantern fig and LANTERN FIG, lantern fig", "x": 0, "y": 0})).unwrap());
+    let f = id(&s.execute("frame.create", &json!({"x": 0, "y": 80, "width": 50, "height": 50, "name": "lantern fig / lantern fig"})).unwrap());
+    s.execute("edit.findReplace", &json!({"find": "lantern fig", "replace": "Lantern Fig", "layerNames": true})).unwrap();
     assert_eq!(s.doc().unwrap().node(t).unwrap().kind.text().unwrap().characters, "Lantern Fig and Lantern Fig, Lantern Fig");
     assert_eq!(s.doc().unwrap().node(f).unwrap().name, "Lantern Fig / Lantern Fig");
 }
