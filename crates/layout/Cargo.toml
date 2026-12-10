@@ -1,0 +1,14 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Fig layout: auto layout (horizontal, vertical, wrap, grid; hug/fill/fixed), constraints, layout grid geometry"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-fig-geom = { workspace = true }
+lantern-fig-doc = { workspace = true }

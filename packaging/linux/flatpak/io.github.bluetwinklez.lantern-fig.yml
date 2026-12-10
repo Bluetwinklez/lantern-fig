@@ -1,0 +1,86 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+# Flatpak manifest for Lantern Fig, ready for a Flathub submission.
+#
+# Flatpak builds run offline, so the crate sources must be vendored first. From the repo root:
+#
+#   curl -fsSLO https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/linux/flatpak/cargo-sources.json
+#   flatpak-builder --user --install --force-clean build-flatpak packaging/linux/flatpak/io.github.bluetwinklez.lantern-fig.yml
+#   flatpak run io.github.bluetwinklez.lantern-fig
+#
+# For Flathub, replace the `dir` source with a `git` source pinned to a release tag and commit.
+# The single-file .flatpak attached to each release comes from io.github.bluetwinklez.lantern-fig.bundle.yml,
+# which repackages the prebuilt release binaries. Keep runtime-version and finish-args identical.
+#
+# Official release binaries embed lantern-fonts (Bluetwinklez/lantern-fonts, OFL fonts); this from-source
+# build doesn't (add it as a git source and set LANTERN_FONTS_DIR to include it), so it uses the
+# runtime's system fonts.
+id: io.github.bluetwinklez.lantern-fig
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: lantern-fig
+finish-args:
+  # The shared updater inspects and updates this installation via flatpak-spawn --host.
+  - --talk-name=org.freedesktop.Flatpak
+  - --filesystem=xdg-data/Lantern/versions:ro
+  # Display: Wayland first; X11 only when no Wayland compositor is running.
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Cursor theme: without the cursor-shape protocol (GNOME 46, for one) winit loads the pointer
+  # from an Xcursor theme itself. The sandbox sets no XCURSOR_PATH and the runtime ships no cursor
+  # themes, so once the canvas hides the pointer under a cursor it draws (rotate, crosshair) it
+  # never comes back (#1578). The host's themes are mounted under /run/host; ~/.icons stays first,
+  # as in the default search path, and the sandbox's own folders are searched last.
+  - --env=XCURSOR_PATH=~/.icons:/run/host/user-share/icons:/run/host/share/icons:/app/share/icons:/usr/share/icons:/usr/share/runtime/share/icons:~/.cursors
+  # X11 shared memory (MIT-SHM). Without it the X11 fallback is slow or fails.
+  - --share=ipc
+  # GPU access for the wgpu renderer (Vulkan, or GL as a fallback).
+  - --device=dri
+  # Open/Save dialogs go through the file-chooser portal (rfd's xdg-portal backend), so picked
+  # files work anywhere without broad filesystem access. Files passed by path need a grant: the
+  # command line, Open Recent, "Save" next to the original, and drag-and-drop, whose drop hands
+  # over the host path (winit reads only text/uri-list, not the document portal). Pictures,
+  # Documents and Downloads, where images are usually dragged from, are granted.
+  - --filesystem=xdg-pictures
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+  # Network: update checks reach GitHub. The optional --control server still listens on
+  # 127.0.0.1 in the sandbox. Home/host filesystem access is not granted.
+  - --share=network
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: lantern-fig
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/lantern-fig/cargo
+        CARGO_NET_OFFLINE: 'true'
+        # .cargo/config.toml points LANTERN_FONTS_DIR at ../lantern-fonts for local builds; there is
+        # none here, so build without it (a warning, not an error).
+        LANTERN_FONTS_DIR: /nonexistent
+    build-commands:
+      - cargo --offline build --release --locked -p lantern-fig
+      - install -Dm755 target/release/lantern-fig /app/bin/lantern-fig
+      - install -Dm644 NOTICE /app/share/doc/lantern-fig/NOTICE
+      - install -Dm644 packaging/linux/io.github.bluetwinklez.lantern-fig.desktop /app/share/applications/io.github.bluetwinklez.lantern-fig.desktop
+      - install -Dm644 packaging/linux/io.github.bluetwinklez.lantern-fig.mime.xml /app/share/mime/packages/io.github.bluetwinklez.lantern-fig.xml
+      - mkdir -p /app/share/icons && cp -R assets/app-icon/hicolor /app/share/icons/
+      - >-
+        version=$(awk '/^\[/{p=($0=="[workspace.package]");next} p&&$1=="version"{gsub(/[" ]/,"",$3);print $3;exit}' Cargo.toml);
+        install -d /app/share/metainfo;
+        sed -e "s/@VERSION@/$version/" -e "s/@DATE@/$(date -u +%Y-%m-%d)/"
+        packaging/linux/io.github.bluetwinklez.lantern-fig.metainfo.xml.in > /app/share/metainfo/io.github.bluetwinklez.lantern-fig.metainfo.xml
+    sources:
+      - type: dir
+        path: ../../..
+        skip:
+          - target
+          - dist
+          - corpus
+          - build-flatpak
+          - .flatpak-builder
+      - cargo-sources.json

@@ -1,0 +1,38 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-web"
+description = "Lantern Fig in the browser (eframe web runner, WebGPU with WebGL2 fallback)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lantern-fig-web"
+path = "src/main.rs"
+
+[dependencies]
+lantern-fig-engine = { workspace = true }
+lantern-fig-format = { workspace = true }
+lantern-fig-ui-egui = { workspace = true }
+lantern-fig-collab-net = { workspace = true }
+lantern-fig-text = { workspace = true }
+# The host messages (Bluetwinklez/lantern-libs): one contract and one bridge for the web builds.
+# The page command API (Bluetwinklez/lantern-libs#413): the request plumbing behind window.figcraft.
+lantern-web-api = { git = "https://github.com/Bluetwinklez/lantern-libs", rev = "3e1808245f4a1b52d9894f41d12aa1b80b31e156", version = "0.1.0" }
+lantern-web-host = { git = "https://github.com/Bluetwinklez/lantern-libs", rev = "3e1808245f4a1b52d9894f41d12aa1b80b31e156", version = "0.1.0" }
+base64 = { workspace = true }
+egui = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# `wgpu` pulls egui-wgpu's defaults: WebGPU plus the WebGL2 fallback.
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "HtmlAnchorElement", "Node", "Blob", "BlobPropertyBag", "Clipboard", "ClipboardEvent", "DataTransfer", "File", "FileList", "HtmlInputElement", "EventTarget", "Url", "Location", "MediaQueryList", "Navigator", "Gamepad", "GamepadButton", "GamepadMappingType", "Storage", "Event", "MessageEvent", "UrlSearchParams", "CustomEvent", "CustomEventInit", "RequestInit", "RequestMode", "RequestCredentials", "Response", "Headers"] }

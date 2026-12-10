@@ -1,0 +1,13 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-plugin-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Write Lantern Fig plugins in Rust: the plugin ABI (host functions, the entry point) wrapped with serde_json"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }

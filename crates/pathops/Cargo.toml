@@ -1,0 +1,16 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-pathops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Lantern Fig path operations: booleans (union, subtract, intersect, exclude), outline stroke with inside/center/outside alignment, arrowheads"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-fig-geom = { workspace = true }
+lantern-fig-doc = { workspace = true }
+linesweeper = { workspace = true }

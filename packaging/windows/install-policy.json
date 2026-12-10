@@ -1,0 +1,156 @@
+{
+  "id": "lantern-fig",
+  "name": "Lantern Fig",
+  "upgradeCode": "751EBC1D-A971-5381-83FF-E7A792D50AAC",
+  "sources": [
+    "lantern-fig.wxs"
+  ],
+  "icon": "assets/app-icon/lantern-fig.ico",
+  "localization": [
+    "lantern-fig.en-us.wxl"
+  ],
+  "extensions": [
+    "UI",
+    "Util"
+  ],
+  "payloads": [
+    "NOTICE",
+    "lantern-fig-cli.exe",
+    "lantern-fig.exe"
+  ],
+  "registry": [
+    [
+      "-1",
+      "Software\\Classes\\LanternFig.Image\\shell\\open\\command",
+      "",
+      "\"[#LanternFigExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.svg\\OpenWithProgids",
+      "LanternFig.Image",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.png\\OpenWithProgids",
+      "LanternFig.Image",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.jpg\\OpenWithProgids",
+      "LanternFig.Image",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.jpeg\\OpenWithProgids",
+      "LanternFig.Image",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\LanternFig.Sketch\\shell\\open\\command",
+      "",
+      "\"[#LanternFigExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.sketch\\OpenWithProgids",
+      "LanternFig.Sketch",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\LanternFig.Design\\shell\\open\\command",
+      "",
+      "\"[#LanternFigExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.fig\\OpenWithProgids",
+      "LanternFig.Design",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\.jam\\OpenWithProgids",
+      "LanternFig.Design",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe",
+      "FriendlyAppName",
+      "Lantern Fig"
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\shell\\open\\command",
+      "",
+      "\"[#LanternFigExe]\" \"%1\""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".figcraft",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".svg",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".png",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".jpg",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".jpeg",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".sketch",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".fig",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".jam",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\lantern-fig.exe",
+      "",
+      "[#LanternFigExe]"
+    ],
+    [
+      "-1",
+      "Software\\Lantern Fig",
+      "InstallDir",
+      "[INSTALLFOLDER]"
+    ]
+  ],
+  "mode": "dualScope"
+}

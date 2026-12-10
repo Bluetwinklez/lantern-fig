@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+# Check the macOS release artifacts exactly as users download them:
+#
+#   $DIST/lantern-fig-<version>-macos-<arch>.dmg       signed, notarized, ticket stapled
+#   $DIST/lantern-fig-cli-<version>-macos-<arch>.zip   (when apps/lantern-fig-cli exists) unpacked here; the binary inside must be
+#                                                    Developer ID signed with the hardened runtime,
+#                                                    timestamped and notarized
+#
+# Usage: packaging/macos/verify.sh [--arch universal|aarch64|x86_64]
+#
+# With a real signing identity and notarization credentials in the environment (the same
+# MACOS_SIGN_IDENTITY / APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID that package.sh uses), every
+# check is strict and a failure exits non-zero. Without them (local ad-hoc builds, or a release run
+# whose secrets are missing) only the signature's integrity is checked and the rest is a warning,
+# matching package.sh. Nothing here reads or prints a secret's value; it only tests whether one is set.
+#
+# A bare Mach-O can't carry a stapled notarization ticket (only .app, .dmg and .pkg can), so for the
+# CLI Gatekeeper looks the ticket up online the first time a quarantined copy runs. `spctl --assess
+# --type install` does that same online lookup here, which is how this script proves the CLI was
+# notarized.
+set -euo pipefail
+# shellcheck source=../env.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+# shellcheck source=dmg.sh
+. "$ROOT/packaging/macos/dmg.sh"
+
+ARCH=universal
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --arch) ARCH="$2"; shift 2 ;;
+    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+case "$ARCH" in
+  universal) WANT_ARCHS="x86_64 arm64" ;;
+  aarch64) WANT_ARCHS="arm64" ;;
+  x86_64) WANT_ARCHS="x86_64" ;;
+  *) echo "unknown --arch $ARCH" >&2; exit 2 ;;
+esac
+
+DMG="$DIST/lantern-fig-$VERSION-macos-$ARCH.dmg"
+CLI_ZIP="$DIST/lantern-fig-cli-$VERSION-macos-$ARCH.zip"
+IDENTITY="${MACOS_SIGN_IDENTITY:--}"
+STRICT=0
+if [[ "$IDENTITY" != "-" ]] && [[ -n "${APPLE_ID:-}" ]] && [[ -n "${APPLE_PASSWORD:-}" ]] && [[ -n "${APPLE_TEAM_ID:-}" ]]; then
+  STRICT=1
+fi
+
+FAILED=0
+fail() {
+  if [[ "$STRICT" = 1 ]]; then
+    echo "error: $*" >&2
+    FAILED=1
+  else
+    warn "$* (expected without signing secrets)"
+  fi
+}
+
+# spctl's online ticket lookup can lag a few seconds behind notarytool's "Accepted".
+assess() {
+  local out attempt tries=1
+  [[ "$STRICT" = 1 ]] && tries=5
+  for attempt in $(seq "$tries"); do
+    if out="$(spctl "$@" 2>&1)"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    [[ "$attempt" = "$tries" ]] || sleep 10
+  done
+  printf '%s\n' "$out"
+  return 1
+}
+
+FILES=("$DMG")
+if [[ "$HAS_CLI" = 1 ]]; then FILES+=("$CLI_ZIP"); fi
+for f in "${FILES[@]}"; do
+  if [[ ! -f "$f" ]]; then
+    echo "error: missing $f" >&2
+    exit 1
+  fi
+done
+
+WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lantern-fig-verify.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+# ---- CLI zip (when apps/lantern-fig-cli exists) ----------------------------------------------------
+if [[ "$HAS_CLI" = 1 ]]; then
+  echo "==> $(basename "$CLI_ZIP")"
+  ditto -x -k "$CLI_ZIP" "$WORK/cli"
+  CLI="$WORK/cli/lantern-fig-cli-$VERSION-macos-$ARCH/lantern-fig-cli"
+  if [[ ! -x "$CLI" ]]; then
+    echo "error: $(basename "$CLI_ZIP") has no executable lantern-fig-cli-$VERSION-macos-$ARCH/lantern-fig-cli" >&2
+    exit 1
+  fi
+
+  archs="$(lipo -archs "$CLI")"
+  for a in $WANT_ARCHS; do
+    case " $archs " in
+      *" $a "*) ;;
+      *) echo "error: lantern-fig-cli lacks $a (has: $archs)" >&2; exit 1 ;;
+    esac
+  done
+
+  # Integrity first: this must hold even for ad-hoc builds.
+  codesign --verify --strict --verbose=2 "$CLI"
+  details="$(codesign -d --verbose=2 "$CLI" 2>&1)"
+  printf '%s\n' "$details" | grep -E '^(Identifier|Format|CodeDirectory|Authority|Timestamp|TeamIdentifier)[= ]' || true
+
+  printf '%s\n' "$details" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' \
+    || fail "lantern-fig-cli is not signed with the hardened runtime"
+  printf '%s\n' "$details" | grep -q '^Authority=Developer ID Application:' \
+    || fail "lantern-fig-cli is not signed with a Developer ID Application identity"
+  printf '%s\n' "$details" | grep -q '^Timestamp=' \
+    || fail "lantern-fig-cli signature has no secure timestamp"
+  if [[ -n "${APPLE_TEAM_ID:-}" ]]; then
+    printf '%s\n' "$details" | grep -qx "TeamIdentifier=$APPLE_TEAM_ID" \
+      || fail "lantern-fig-cli is signed by a different team"
+  fi
+  if gk="$(assess --assess --type install -vv "$CLI")"; then
+    printf '%s\n' "$gk"
+    printf '%s\n' "$gk" | grep -q 'source=Notarized Developer ID' \
+      || fail "Gatekeeper accepts lantern-fig-cli but not as notarized"
+  else
+    printf '%s\n' "$gk"
+    fail "Gatekeeper rejects lantern-fig-cli (not notarized?)"
+  fi
+  "$CLI" --version
+fi
+
+# ---- DMG ---------------------------------------------------------------------------------------
+echo "==> $(basename "$DMG")"
+codesign --verify --strict --verbose=2 "$DMG"
+if [[ "$STRICT" = 1 ]]; then
+  retry xcrun stapler validate "$DMG" || fail "no notarization ticket stapled to the DMG"
+  assess --assess --type open --context context:primary-signature -vv "$DMG" \
+    || fail "Gatekeeper rejects the DMG"
+fi
+
+verify_dmg_app "$DMG" "$STRICT"
+
+if [[ "$FAILED" != 0 ]]; then
+  echo "error: macOS artifacts failed verification" >&2
+  exit 1
+fi
+
+if [[ "$STRICT" = 1 ]]; then
+  result="signed (Developer ID, hardened runtime), notarized; DMG stapled; enclosed/copied app verified"
+else
+  result="DMG and enclosed/copied app signatures intact; Developer ID and notarization not required (no signing secrets)"
+fi
+echo "==> verified: $result"
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  names="\`$(basename "$DMG")\`"
+  if [[ "$HAS_CLI" = 1 ]]; then names="$names, \`$(basename "$CLI_ZIP")\`"; fi
+  echo "- macOS $names: $result" >>"$GITHUB_STEP_SUMMARY"
+fi

@@ -1,0 +1,17 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-color"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Fig colour and paint: RGBA colours, HSB/HSL/LCH/OKLCH, hex/CSS parsing, solid/gradient/image paints, blend modes"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+kurbo = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

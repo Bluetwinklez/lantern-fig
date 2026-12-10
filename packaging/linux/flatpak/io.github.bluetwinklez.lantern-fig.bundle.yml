@@ -1,0 +1,63 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+# Flatpak manifest for the single-file bundle attached to every GitHub release
+# (lantern-fig-<version>-linux-<arch>.flatpak). Build it with packaging/linux/flatpak-bundle.sh.
+#
+# It repackages the release's own Linux tarball (lantern-fig-<version>-linux-<arch>.tar.gz,
+# built on Ubuntu 22.04 by package.sh) instead of compiling Rust inside flatpak-builder: no
+# network and no vendored crate sources during the build, a few seconds instead of 20+ minutes,
+# and byte-for-byte the same binaries as the AppImage/deb/rpm. The script unpacks the tarball
+# into `stage/` next to a copy of this file. The binaries need glibc >= 2.35 and load X11,
+# Wayland, xkbcommon and Vulkan at runtime; the freedesktop runtime has all of them, and the
+# GPU driver comes from its org.freedesktop.Platform.GL extension.
+#
+# io.github.bluetwinklez.lantern-fig.yml (same directory) is the from-source manifest for Flathub. Keep
+# runtime-version and finish-args identical in both (packaging-lint checks this).
+id: io.github.bluetwinklez.lantern-fig
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: lantern-fig
+finish-args:
+  # The shared updater inspects and updates this installation via flatpak-spawn --host.
+  - --talk-name=org.freedesktop.Flatpak
+  - --filesystem=xdg-data/Lantern/versions:ro
+  # Display: Wayland first; X11 only when no Wayland compositor is running.
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Cursor theme: without the cursor-shape protocol (GNOME 46, for one) winit loads the pointer
+  # from an Xcursor theme itself. The sandbox sets no XCURSOR_PATH and the runtime ships no cursor
+  # themes, so once the canvas hides the pointer under a cursor it draws (rotate, crosshair) it
+  # never comes back (#1578). The host's themes are mounted under /run/host; ~/.icons stays first,
+  # as in the default search path, and the sandbox's own folders are searched last.
+  - --env=XCURSOR_PATH=~/.icons:/run/host/user-share/icons:/run/host/share/icons:/app/share/icons:/usr/share/icons:/usr/share/runtime/share/icons:~/.cursors
+  # X11 shared memory (MIT-SHM). Without it the X11 fallback is slow or fails.
+  - --share=ipc
+  # GPU access for the wgpu renderer (Vulkan, or GL as a fallback).
+  - --device=dri
+  # Open/Save dialogs go through the file-chooser portal (rfd's xdg-portal backend), so picked
+  # files work anywhere without broad filesystem access. Files passed by path need a grant: the
+  # command line, Open Recent, "Save" next to the original, and drag-and-drop, whose drop hands
+  # over the host path (winit reads only text/uri-list, not the document portal). Pictures,
+  # Documents and Downloads, where images are usually dragged from, are granted.
+  - --filesystem=xdg-pictures
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+  # Network: update checks reach GitHub. The optional --control server still listens on
+  # 127.0.0.1 in the sandbox. Home/host filesystem access is not granted.
+  - --share=network
+modules:
+  - name: lantern-fig
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 bin/lantern-fig /app/bin/lantern-fig
+      # The headless CLI, in tarballs built with apps/lantern-fig-cli.
+      - if [ -x bin/lantern-fig-cli ]; then install -Dm755 bin/lantern-fig-cli /app/bin/lantern-fig-cli; fi
+      - install -Dm644 share/applications/io.github.bluetwinklez.lantern-fig.desktop /app/share/applications/io.github.bluetwinklez.lantern-fig.desktop
+      # .figcraft; the runtime's shared-mime-info already knows SVG, PNG and JPEG.
+      - install -Dm644 share/mime/packages/io.github.bluetwinklez.lantern-fig.xml /app/share/mime/packages/io.github.bluetwinklez.lantern-fig.xml
+      # Already has the release's version and date substituted by package.sh.
+      - install -Dm644 share/metainfo/io.github.bluetwinklez.lantern-fig.metainfo.xml /app/share/metainfo/io.github.bluetwinklez.lantern-fig.metainfo.xml
+      - mkdir -p /app/share/icons /app/share/doc && cp -R share/icons/hicolor /app/share/icons/ && cp -R share/doc/lantern-fig /app/share/doc/
+    sources:
+      - type: dir
+        path: stage

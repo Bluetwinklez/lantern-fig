@@ -1,0 +1,26 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Fig's in-app agent: provider adapters, the tool-call loop and the bridge to the open window"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-fig-mcp = { workspace = true }
+lantern-fig-color = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+# The MCP endpoint's bearer token (the OS random source collab-net's session secrets use).
+getrandom = "0.4"
+log = { workspace = true }
+# Blocking HTTP with rustls (the same TLS provider collab-net uses), no async runtime.
+ureq = { workspace = true }
+
+[dev-dependencies]
+lantern-fig-engine = { workspace = true }
+proptest = { workspace = true }

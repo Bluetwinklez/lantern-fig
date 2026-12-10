@@ -1,0 +1,20 @@
+# Nightly backup of lantern-fig-server's data directory (an example; docs/server.md, "Backups").
+# install.sh installs it with lantern-fig-backup.timer; turn it on with
+#   sudo systemctl enable --now lantern-fig-backup.timer
+# It checks there is room for the copy (twice the data directory's size free), stops the server
+# for the few seconds the copy takes (apps reconnect on their own), writes
+# /var/backups/lantern-fig-server/lantern-fig-YYYY-MM-DD.tar.gz (readable by root only) and keeps the last
+# 7 days. The archives hold every file, the addresses files came from, the reports and the server
+# key: keep them, and any copy off the machine, as private as the server itself.
+
+[Unit]
+Description=Back up lantern-fig-server's data directory
+After=lantern-fig-server.service
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+# `$$` and `%%` are a literal `$` and `%` for the shell (systemd expands the single ones).
+ExecStart=/bin/sh -ec 'dir=/var/backups/lantern-fig-server; install -d -m 700 "$$dir"; need=$$(du -sk /var/lib/lantern-fig-server | cut -f1); free=$$(df -k --output=avail "$$dir" | tail -n 1); if [ "$$free" -lt $$((need * 2)) ]; then echo "not enough free space for a backup ($$free KiB free, $$need KiB of data)" >&2; exit 1; fi; systemctl stop lantern-fig-server; trap "systemctl start lantern-fig-server" EXIT; tar -C /var/lib -czf "$$dir/lantern-fig-$$(date +%%F).tar.gz" lantern-fig-server; find "$$dir" -name "lantern-fig-*.tar.gz" -mtime +7 -delete'

@@ -1,0 +1,26 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Fig PDF export (krilla): vector shapes, gradients, embedded images, aligned strokes as outlines, clips, masks, blend modes, real selectable text, effects as rasters, print options (bleed, marks, page boxes, CMYK)"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-pdfkit = { workspace = true, features = ["write"] }
+lantern-fig-geom = { workspace = true }
+lantern-fig-color = { workspace = true }
+lantern-fig-doc = { workspace = true }
+lantern-fig-text = { workspace = true }
+lantern-fig-render = { workspace = true }
+lantern-fig-pathops = { workspace = true }
+krilla = { workspace = true }
+tiny-skia = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+flate2 = "1"

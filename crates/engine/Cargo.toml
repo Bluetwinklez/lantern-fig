@@ -1,0 +1,58 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Fig engine: sessions, undo history, the command registry every surface (UI, CLI, control channel, MCP) dispatches through, pointer tools, components and the Figma menu catalog"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-fig-geom = { workspace = true }
+lantern-fig-color = { workspace = true }
+lantern-fig-doc = { workspace = true }
+lantern-fig-collab = { workspace = true }
+lantern-fig-layout = { workspace = true }
+lantern-fig-text = { workspace = true }
+lantern-fig-pathops = { workspace = true }
+lantern-fig-render = { workspace = true }
+lantern-fig-format = { workspace = true }
+lantern-fig-svg = { workspace = true }
+lantern-fig-pdf = { workspace = true }
+lantern-fig-vectordrawable = { workspace = true }
+lantern-docpath = { workspace = true }
+# The agent settings of Preferences (`Prefs::agents`, `pref.agents`), shared by every Lantern app.
+lantern-control = { workspace = true }
+lantern-fig-plugin = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# `clock`: the local UTC offset handed to plugins (lantern-i18n already enables it, wasmbind too).
+chrono = { workspace = true, features = ["clock"] }
+thiserror = { workspace = true }
+log = { workspace = true }
+base64 = { workspace = true }
+regex = { workspace = true }
+deunicode = { workspace = true }
+same-file = { workspace = true }
+web-time = "1.1.0"
+
+# Downloading a missing font (desktop only; the web keeps its built-in fonts). The bundled index
+# (~620 KB) lets the Missing fonts window tell which fonts can be downloaded without a request.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lantern-font-store = { workspace = true, features = ["bundled-index"] }
+lantern-font-catalog = { workspace = true }
+# Icon libraries (#1300): a pinned npm archive per library, fetched, checked and unpacked.
+ureq = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+zip = { workspace = true }
+lantern-heif = { workspace = true, features = ["test-support"] }
+wat = { workspace = true }
+image = { workspace = true }
+# Writes the DNG files the camera raw tests open.
+lantern-raw = { workspace = true }

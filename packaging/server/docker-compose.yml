@@ -1,0 +1,31 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+# lantern-fig-server with Docker Compose; setup in docs/server.md ("With Docker Compose"). From this
+# directory, with a TLS reverse proxy on this machine in front of port 47900:
+#
+#   echo LANTERN_FIG_SERVER_PUBLIC_URL=wss://lantern-fig.example.com/ > .env
+#   docker compose up -d --build
+#   docker compose exec lantern-fig-server lantern-fig-server --config /etc/lantern-fig-server/server.toml key
+#
+# .env holds the settings, one LANTERN_FIG_SERVER_* variable a line (docs/server.md, "Configuration");
+# upgrades read it again.
+# The image's health check asks the server for /healthz.
+services:
+  lantern-fig-server:
+    build:
+      context: ../..
+      dockerfile: packaging/server/Dockerfile
+    image: lantern-fig-server
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Where the proxy's connections come from (the containers' address range), so the limits
+      # per address count the people behind it.
+      LANTERN_FIG_SERVER_TRUSTED_PROXY: ${LANTERN_FIG_SERVER_TRUSTED_PROXY:-172.16.0.0/12}
+    # Loopback only: ports Docker publishes bypass the firewall, so the proxy is the way in.
+    ports:
+      - "127.0.0.1:47900:47900"
+    volumes:
+      - lantern-fig-data:/data
+
+volumes:
+  lantern-fig-data:

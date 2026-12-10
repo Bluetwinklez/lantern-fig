@@ -1,0 +1,40 @@
+// Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+//! Text measurement for the layout engine.
+
+use lantern_fig_doc::{Document, NodeId, NodeKind, TextAutoResize};
+
+pub struct TextMeasure;
+
+impl lantern_fig_layout::Measure for TextMeasure {
+    fn text_height(&self, doc: &Document, id: NodeId, width: f64) -> Option<f64> {
+        let n = doc.node(id)?;
+        let NodeKind::Text(t) = &n.kind else { return None };
+        if t.auto_resize == TextAutoResize::Height
+            && let Some((_, h)) = t.saved_size_for(width)
+        {
+            return Some(h);
+        }
+        let mut t = t.clone();
+        if t.auto_resize == TextAutoResize::WidthAndHeight {
+            t.auto_resize = TextAutoResize::Height;
+        }
+        Some(lantern_fig_text::layout(&t, Some(width), None).height.max(1.0))
+    }
+    fn text_size(&self, doc: &Document, id: NodeId) -> Option<(f64, f64)> {
+        let n = doc.node(id)?;
+        let NodeKind::Text(t) = &n.kind else { return None };
+        if t.auto_resize == TextAutoResize::WidthAndHeight {
+            return lantern_fig_text::auto_size(n);
+        }
+        // Natural (unwrapped) size, whatever the resize mode.
+        let mut t = t.clone();
+        t.auto_resize = TextAutoResize::WidthAndHeight;
+        let l = lantern_fig_text::layout_cached(&t, None, None);
+        Some((l.width.ceil().max(1.0), l.height.max(1.0)))
+    }
+    fn text_baseline(&self, doc: &Document, id: NodeId) -> Option<f64> {
+        let n = doc.node(id)?;
+        let (l, dy) = lantern_fig_text::layout_node(n)?;
+        l.lines.first().map(|line| line.baseline + dy).filter(|b| b.is_finite())
+    }
+}

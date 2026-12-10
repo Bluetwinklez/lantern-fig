@@ -1,0 +1,35 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Fig renderer: the scene graph to pixels on tiny-skia (fills, gradients, images, aligned strokes, shadows, blurs, masks, blend modes, text)"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-fig-geom = { workspace = true }
+lantern-fig-color = { workspace = true }
+lantern-fig-doc = { workspace = true }
+lantern-fig-format = { workspace = true }
+lantern-fig-text = { workspace = true }
+lantern-fig-pathops = { workspace = true }
+tiny-skia = { workspace = true }
+lantern-image-codecs = { workspace = true }
+lantern-gif = { workspace = true }
+image = { workspace = true }
+moxcms = { workspace = true }
+png = { workspace = true }
+crc32fast = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# `heif`: iPhone and Mac photos (HEIC); `avif-decode`: AVIF images. Desktop only, like the other codecs left out of the browser.
+lantern-image-codecs = { workspace = true, features = ["default", "heif", "avif-decode"] }
+rayon = "1"
+
+[dev-dependencies]
+# Video fills' tests play clips made by `video::test_clip`.
+lantern-fig-format = { workspace = true, features = ["test-support"] }

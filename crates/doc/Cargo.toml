@@ -1,0 +1,19 @@
+# Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+[package]
+name = "lantern-fig-doc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lantern Fig document model: pages, the node tree, properties, components, styles, variables, prototype data"
+
+[lints]
+workspace = true
+
+[dependencies]
+lantern-fig-geom = { workspace = true }
+lantern-fig-color = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+imbl = { workspace = true }
+unicode-segmentation = { workspace = true }
