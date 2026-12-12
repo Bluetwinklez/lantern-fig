@@ -384,7 +384,7 @@ fn preview(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId, settings: 
     if !open {
         return;
     }
-    let Some(document) = app.session.ds() else { return };
+    let Ok(document) = app.session.ds() else { return };
     let document_uid = document.uid;
     let revision = document.revision;
     let pixels = (ui.available_width() * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
