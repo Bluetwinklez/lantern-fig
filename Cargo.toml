@@ -7,7 +7,7 @@ exclude = ["plugins"]
 # default-members = ["crates/*", "apps/lantern-fig", "apps/lantern-fig-cli", "xtask"]
 
 [workspace.package]
-version = "0.20.0"
+version = "0.20.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"

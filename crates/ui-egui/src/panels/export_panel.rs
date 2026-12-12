@@ -324,10 +324,12 @@ pub(crate) fn setting_params(setting: &ExportSetting) -> Value {
     params
 }
 
-/// The rendered preview, cached per layer, preview-affecting options, and document revision.
+/// The rendered preview, cached per document, layer, output size and preview-affecting options.
 #[derive(Clone)]
 struct PreviewTex {
+    document_uid: u64,
     id: NodeId,
+    pixels: u32,
     contents_only: bool,
     include_bounding_box: bool,
     revision: u64,
@@ -382,28 +384,35 @@ fn preview(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId, settings: 
     if !open {
         return;
     }
-    let revision = app.session.ds().map(|d| d.revision).unwrap_or(0);
+    let Some(document) = app.session.ds() else { return };
+    let document_uid = document.uid;
+    let revision = document.revision;
+    let pixels = (ui.available_width() * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
     let now = ui.input(|i| i.time);
     let cache_id = Id::unique("export_preview_tex");
     let cached: Option<PreviewTex> = ui.data(|d| d.get_temp(cache_id));
-    let same_opts = |c: &PreviewTex| c.id == id && c.contents_only == setting.contents_only && c.include_bounding_box == setting.include_bounding_box;
+    let same_opts = |c: &PreviewTex| {
+        c.document_uid == document_uid && c.id == id && c.pixels == pixels
+            && c.contents_only == setting.contents_only && c.include_bounding_box == setting.include_bounding_box
+    };
     let stale = cached.as_ref().is_none_or(|c| !same_opts(c) || c.revision != revision);
-    let due = cached.as_ref().is_none_or(|c| !same_opts(c) || now - c.at >= PREVIEW_REFRESH);
+    let remaining = cached.as_ref().filter(|c| same_opts(c)).map_or(0.0, |c| (c.at + PREVIEW_REFRESH - now).max(0.0));
     let tex = match cached {
-        Some(c) if !stale || !due => {
+        Some(c) if !stale || remaining > 0.0 => {
             if stale {
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(PREVIEW_REFRESH));
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(remaining));
             }
             c.tex
         }
         _ => {
-            let px = ui.available_width() * ui.ctx().pixels_per_point();
-            let tex = crate::assets_panel::thumbnail_for_setting(ui.ctx(), doc, id, &setting, px);
+            let tex = crate::assets_panel::thumbnail_for_setting(ui.ctx(), doc, id, &setting, pixels as f32);
             ui.data_mut(|d| {
                 d.insert_temp(
                     cache_id,
                     PreviewTex {
+                        document_uid,
                         id,
+                        pixels,
                         contents_only: setting.contents_only,
                         include_bounding_box: setting.include_bounding_box,
                         revision,
