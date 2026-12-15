@@ -345,6 +345,42 @@ fn layer_rows_follow_edits_undo_pages_expansion_and_filter() {
 }
 
 #[test]
+fn layer_cache_reuses_rows_for_geometry_and_invalidates_on_metadata_and_fonts() {
+    use lantern_fig_doc::{AutoLayout, LayoutMode, NodeKind};
+
+    let ctx = crate::framework::headless_context();
+    let mut doc = Document::new("Layers");
+    let page = doc.first_page().unwrap();
+    let frame = doc.create(page, NodeKind::Frame, "Frame", 0.0, 0.0, 100.0, 100.0).unwrap();
+    let first = doc.create(frame, NodeKind::Rectangle, "First", 0.0, 0.0, 10.0, 10.0).unwrap();
+    let second = doc.create(frame, NodeKind::Rectangle, "Second", 10.0, 0.0, 10.0, 10.0).unwrap();
+    let mut doc = Arc::new(doc);
+    let expanded = BTreeSet::from([frame]);
+    let before = rows(&ctx, &doc, page, &expanded, "");
+    Arc::make_mut(&mut doc).node_mut(first).unwrap().width = 40.0;
+    assert!(Arc::ptr_eq(&before, &rows(&ctx, &doc, page, &expanded, "")));
+
+    Arc::make_mut(&mut doc).node_mut(frame).unwrap().layout = Some(AutoLayout { mode: LayoutMode::Vertical, ..Default::default() });
+    let vertical = rows(&ctx, &doc, page, &expanded, "");
+    assert!(!Arc::ptr_eq(&before, &vertical));
+    assert_eq!(ids(&vertical), vec![frame, first, second]);
+
+    Arc::make_mut(&mut doc).node_mut(frame).unwrap().locked = true;
+    let locked = rows(&ctx, &doc, page, &expanded, "");
+    assert!(!Arc::ptr_eq(&vertical, &locked));
+    Arc::make_mut(&mut doc).node_mut(frame).unwrap().visible = false;
+    let hidden = rows(&ctx, &doc, page, &expanded, "");
+    assert!(!Arc::ptr_eq(&locked, &hidden));
+
+    assert!(rows(&ctx, &doc, page, &expanded, "renamed").is_empty());
+    Arc::make_mut(&mut doc).node_mut(second).unwrap().name = "Renamed".into();
+    let renamed = rows(&ctx, &doc, page, &expanded, "renamed");
+    assert_eq!(ids(&renamed), vec![second]);
+    crate::layers::invalidate_font_widths(&ctx);
+    assert!(!Arc::ptr_eq(&renamed, &rows(&ctx, &doc, page, &expanded, "renamed")));
+}
+
+#[test]
 fn prototype_sources_follow_edits_and_undo() {
     let ctx = crate::framework::headless_context();
     let mut s = Session::new();

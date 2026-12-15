@@ -121,6 +121,8 @@ fn native_paths_and_an_extensionless_default_save_native_files_and_show_the_writ
         let (mut app, picks) = app(Some(temp.path(chosen)));
         app.save_as_dialog();
         app.poll_dialog(&egui::Context::default());
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::control_async::finish_saves(&mut app);
         let path = temp.path(written);
         assert_eq!(*picks.lock().unwrap(), expected_picker());
         assert!(path.is_file());
@@ -278,6 +280,8 @@ fn saving_legacy_fig_paths_keeps_the_success_toast_and_original_source_bytes() {
             let legacy_bytes = std::fs::read(&legacy).unwrap();
             app.save();
             app.poll_dialog(&egui::Context::default());
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::control_async::finish_saves(&mut app);
             assert_eq!(*picks.lock().unwrap(), picker_named("original"), "named after the file it was saved as first");
             assert_eq!(std::fs::read(&legacy).unwrap(), legacy_bytes);
             assert!(target.is_file());
@@ -308,6 +312,8 @@ fn failed_writes_surface_the_engine_error_and_keep_the_document_dirty() {
         let before = app.session.doc().unwrap().clone();
         app.save_as_dialog();
         app.poll_dialog(&egui::Context::default());
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::control_async::finish_saves(&mut app);
         assert!(!path.exists());
         assert_eq!(app.session.doc().unwrap(), &before);
         assert!(app.session.ds().unwrap().path.is_none());

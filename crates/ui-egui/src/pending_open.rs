@@ -1,8 +1,5 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-//! Files dropped on the home screen or the canvas open a frame later, behind a card that says what
-//! is happening: opening a large `.fig` blocks the UI thread for a while, and the card is on screen
-//! before it does (rather than a window that freezes without a word). A file with no path to read
-//! (every drop in the browser) waits behind the card until its contents arrive.
+//! Files waiting to open or import. A card remains visible while their data is being read.
 
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll, Waker};
@@ -25,12 +22,121 @@ pub struct PendingOpen {
     pub target: Option<ImportTarget>,
     /// The file's contents still on their way; they go into `params` as `data` once read.
     pub read: Option<ReadFuture>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub roots: Option<Arc<lantern_fig_engine::file_access::Roots>>,
 }
 
 pub struct ImportTarget {
     pub uid: u64,
     pub page: NodeId,
     pub name: String,
+}
+
+/// Queue a file picked by a dialog, retaining the document and page for imports.
+pub fn queue_file(app: &mut FigApp, command: &'static str, params: Value) {
+    let source = params.get("path").or_else(|| params.get("name")).and_then(Value::as_str).unwrap_or_default();
+    let label = std::path::Path::new(source).file_name().and_then(|name| name.to_str()).unwrap_or(source).to_owned();
+    let target = if command == "file.import" {
+        app.session.ds().ok().map(|d| ImportTarget { uid: d.uid, page: d.page, name: d.doc.name.clone() })
+    } else {
+        None
+    };
+    if pending_count(app) == 0 {
+        app.ui.pending_open_frames = 0;
+    }
+    app.ui.pending_opens.push(PendingOpen {
+        label,
+        params,
+        command,
+        target,
+        read: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        roots: lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone()),
+    });
+    if let Some(ctx) = &app.ui_context {
+        ctx.request_repaint_of(crate::windows::viewport(app.windows.current));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum PreparedFile {
+    Open(lantern_fig_engine::cmd::file::PreparedOpen),
+    Import(lantern_fig_engine::cmd::file::ImportedEdit),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type FileReply = (Value, lantern_fig_engine::Result<PreparedFile>);
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct FileJob {
+    result: std::sync::mpsc::Receiver<FileReply>,
+    pending: PendingOpen,
+    /// Import placement belongs to this exact document snapshot.
+    target: Option<(u64, lantern_fig_engine::cmd::file::ImportDestination)>,
+    roots: Option<Arc<lantern_fig_engine::file_access::Roots>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start_file(app: &mut FigApp, ctx: &egui::Context) {
+    let mut pending = app.ui.pending_opens.remove(0);
+    let command = pending.command;
+    let params = std::mem::take(&mut pending.params);
+    let target = pending.target.as_ref().and_then(|target| {
+        app.session.docs.iter().find(|d| d.uid == target.uid)
+            .map(|d| (d.uid, lantern_fig_engine::cmd::file::ImportDestination::new(d, target.page)))
+    });
+    let destination = target.as_ref().map(|(_, target)| target.clone());
+    let roots = pending.roots.clone().or_else(|| app.automation_roots.clone());
+    let job = crate::control_async::spawn_file_job("lantern-fig-open", ctx, roots.clone(), move || {
+        use lantern_fig_engine::cmd::file::PreparedOpen;
+        let result = lantern_fig_engine::guard::run(command, || {
+            if matches!(command, "file.open" | "file.openRecent") {
+                PreparedOpen::read(&params).map(PreparedFile::Open)
+            } else {
+                destination.ok_or(lantern_fig_engine::EngineError::NoDocument)?.prepare(&params).map(PreparedFile::Import)
+            }
+        });
+        (params, result)
+    });
+    match job {
+        Ok(result) => app.ui.pending_file_job = Some(FileJob { result, pending, target, roots }),
+        Err(error) => {
+            app.show_error(error.to_string());
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn finish_file(app: &mut FigApp, job: FileJob, (params, result): FileReply) {
+    let command = job.pending.command;
+    let uid = job.pending.target.as_ref().map(|t| t.uid);
+    let canvas = params.get("x").is_some();
+    let stale = job.target.as_ref().is_some_and(|(uid, target)| {
+        app.session.docs.iter().find(|d| d.uid == *uid).is_some_and(|doc| !target.current(doc))
+    });
+    let pending = PendingOpen { params, ..job.pending };
+    let result = lantern_fig_engine::file_access::confined(job.roots.as_ref(), || {
+        run_pending_with(app, pending, |app, command, params| {
+            if stale {
+                cancel(app, tr("The destination document changed. Nothing was imported.").to_string());
+                return None;
+            }
+            if result.is_err() && command == "file.openRecent"
+                && params["path"].as_str().is_some_and(|path| !lantern_fig_engine::file_access::exists(path))
+            {
+                return app.run_user(command, params);
+            }
+            let result = result.and_then(|prepared| match prepared {
+                PreparedFile::Open(opened) => opened.apply(&mut app.session, command, &params),
+                PreparedFile::Import(import) => import.apply(&mut app.session, &params),
+            });
+            app.handle_ui_requests();
+            app.observe_presentation();
+            app.finish_user_file_command(command, params, result)
+        })
+    });
+    note_result(app, command, canvas, uid, result.as_ref());
 }
 
 /// Queues dropped file `f` to open as a document of its own: by path, or by its contents when there
@@ -40,13 +146,33 @@ pub(crate) fn open_dropped(app: &mut FigApp, f: &egui::DroppedFileHandle) {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let (params, read) =
         if path.exists() { (json!({"path": path.to_string_lossy()}), None) } else { (json!({"name": name}), Some(crate::dropped_bytes(f, &name))) };
-    app.ui.pending_opens.push(PendingOpen { label: name, params, command: "file.open", target: None, read });
+    app.ui.pending_opens.push(PendingOpen {
+        label: name,
+        params,
+        command: "file.open",
+        target: None,
+        read,
+        #[cfg(not(target_arch = "wasm32"))]
+        roots: lantern_fig_engine::file_access::current(),
+    });
 }
 
 fn run_pending(app: &mut FigApp, pending: PendingOpen) -> Option<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let roots = pending.roots.clone().or_else(|| app.automation_roots.clone());
+        lantern_fig_engine::file_access::confined(roots.as_ref(), || run_pending_with(app, pending, FigApp::run_user))
+    }
+    #[cfg(target_arch = "wasm32")]
+    run_pending_with(app, pending, FigApp::run_user)
+}
+
+fn run_pending_with(
+    app: &mut FigApp, pending: PendingOpen, run: impl FnOnce(&mut FigApp, &str, Value) -> Option<Value>,
+) -> Option<Value> {
     let target = match pending.target {
         Some(target) => target,
-        None if pending.command != "file.import" => return app.run_user(pending.command, pending.params),
+        None if pending.command != "file.import" => return run(app, pending.command, pending.params),
         None => {
             cancel(app, tr("The destination document is unavailable. Nothing was imported.").to_string());
             return None;
@@ -66,7 +192,7 @@ fn run_pending(app: &mut FigApp, pending: PendingOpen) -> Option<Value> {
     let previous_selection = app.session.docs[index].selection.clone();
     app.session.active = index;
     app.session.docs[index].page = target.page;
-    let result = app.run_user(pending.command, pending.params);
+    let result = run(app, pending.command, pending.params);
     if previous_page != target.page
         && let Some(doc) = app.session.docs.iter_mut().find(|doc| doc.uid == target.uid)
         && doc.doc.pages.contains(&previous_page)
@@ -125,6 +251,13 @@ fn read_contents(app: &mut FigApp, ctx: &egui::Context) -> bool {
     reading
 }
 
+pub(crate) fn pending_count(app: &FigApp) -> usize {
+    let queued = app.ui.pending_opens.len();
+    #[cfg(not(target_arch = "wasm32"))]
+    let queued = queued + app.ui.pending_file_job.is_some() as usize;
+    queued
+}
+
 /// The card while files wait, then (once it has been on screen and their contents are read) open
 /// them. Called before the import report, so a report for these files shows after them.
 pub fn pending_opens(app: &mut FigApp, ctx: &egui::Context) {
@@ -132,63 +265,125 @@ pub fn pending_opens(app: &mut FigApp, ctx: &egui::Context) {
         return;
     }
     let reading = read_contents(app, ctx);
+    if pending_count(app) == 0 {
+        app.ui.pending_open_frames = 0;
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut working = false;
+    #[cfg(target_arch = "wasm32")]
+    let working = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(job) = app.ui.pending_file_job.take() {
+            match job.result.try_recv() {
+                Ok(reply) => {
+                    finish_file(app, job, reply);
+                    if app.ui.fig_import_retries.is_empty() {
+                        draw_pending(app, ctx);
+                    }
+                    ctx.request_repaint();
+                    return;
+                }
+                Err(TryRecvError::Empty) => {
+                    app.ui.pending_file_job = Some(job);
+                    working = true;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    app.show_error(format!("{}: file worker stopped", job.pending.label));
+                    ctx.request_repaint();
+                    return;
+                }
+            }
+        }
+    }
+    if !working && !reading && app.ui.pending_open_frames >= FRAMES_BEFORE_OPENING {
+        while !app.ui.pending_opens.is_empty() && app.ui.fig_import_retries.is_empty() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if needs_worker(app) {
+                start_file(app, ctx);
+                return draw_pending(app, ctx);
+            }
+            let pending = app.ui.pending_opens.remove(0);
+            let command = pending.command;
+            let canvas = pending.params.get("x").is_some();
+            let uid = pending.target.as_ref().map(|t| t.uid);
+            let result = run_pending(app, pending);
+            note_result(app, command, canvas, uid, result.as_ref());
+        }
+        ctx.request_repaint();
+        return;
+    }
+    if app.ui.pending_open_frames < FRAMES_BEFORE_OPENING {
+        app.ui.pending_open_frames += 1;
+        ctx.request_repaint();
+    }
+    draw_pending(app, ctx);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn needs_worker(app: &FigApp) -> bool {
+    let pending = &app.ui.pending_opens[0];
+    match pending.command {
+        "file.open" | "file.openRecent" => {
+            !pending.params["reload"].as_bool().unwrap_or(false)
+                && !pending.params["path"].as_str().is_some_and(|path| {
+                    app.session.docs.iter().filter_map(|d| d.path.as_deref()).any(|p| lantern_fig_engine::file_access::same_file(p, path))
+                })
+        }
+        "file.import" => pending.target.as_ref().is_some_and(|target| {
+            app.session.docs.iter().any(|d| d.uid == target.uid && d.doc.pages.contains(&target.page))
+        }),
+        _ => false,
+    }
+}
+
+fn note_result(app: &mut FigApp, command: &str, canvas: bool, uid: Option<u64>, result: Option<&Value>) {
+    if result.is_some_and(|r| r.get("index").is_some()) && matches!(command, "file.open" | "file.openRecent") {
+        app.ui.home = false;
+    }
+    // Files dropped together land side by side: each starts where the previous one ends.
     if app.ui.pending_opens.is_empty() {
         app.ui.pending_open_frames = 0;
-        return;
     }
-    ctx.request_repaint();
-    if app.ui.pending_open_frames >= FRAMES_BEFORE_OPENING && !reading {
-        app.ui.pending_open_frames = 0;
-        // Files dropped together land side by side: each starts where the previous one ends.
-        let mut next_x: Option<f64> = None;
-        let mut files = std::mem::take(&mut app.ui.pending_opens).into_iter();
-        for mut pending in files.by_ref() {
-            let command = pending.command;
-            let canvas = command == "file.import" && pending.params.get("x").is_some();
-            if canvas && let Some(x) = next_x {
-                pending.params["x"] = json!(x);
-            }
-            let page = pending.target.as_ref().map(|t| (t.uid, t.page));
-            let result = run_pending(app, pending);
-            if result.is_some() && command == "file.open" {
-                app.ui.home = false;
-            }
-            if canvas {
-                let right = result.as_ref().and_then(|r| r.get("id")?.as_u64()).and_then(|id| {
-                    let doc = &app.session.docs.iter().find(|d| Some(d.uid) == page.map(|p| p.0))?.doc;
-                    doc.world_bounds(NodeId(id)).map(|b| b.x1)
-                });
-                next_x = right.map(|r| r + IMPORT_GAP).or(next_x);
-            }
-            if !app.ui.fig_import_retries.is_empty() {
-                break;
-            }
-        }
-        app.ui.pending_opens.extend(files);
-        if let Some(x) = next_x
-            && let Some(next) = app.ui.pending_opens.iter_mut().find(|p| p.command == "file.import" && p.params.get("x").is_some())
-        {
-            next.params["x"] = json!(x);
-        }
-        return;
+    if canvas && command == "file.import"
+        && let Some(id) = result.and_then(|r| r.get("id")?.as_u64())
+        && let Some(doc) = app.session.docs.iter().find(|d| Some(d.uid) == uid)
+        && let Some(bounds) = doc.doc.world_bounds(NodeId(id))
+        && let Some(next) = app.ui.pending_opens.iter_mut().find(|p| p.command == "file.import" && p.params.get("x").is_some())
+    {
+        next.params["x"] = json!(bounds.x1 + IMPORT_GAP);
     }
-    app.ui.pending_open_frames = app.ui.pending_open_frames.saturating_add(1);
-    let title = match app.ui.pending_opens.first().map(|p| p.command) {
-        Some("file.import" | "image.replace") => {
-            let name = app
-                .ui
-                .pending_opens
-                .first()
-                .and_then(|pending| pending.target.as_ref().map(|target| target.name.clone()))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn wait_for_pending(app: &mut FigApp, ctx: &egui::Context, mut frame: impl FnMut(&mut FigApp, &egui::Context)) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while pending_count(app) != 0 {
+        assert!(std::time::Instant::now() < deadline, "pending file operations finished");
+        frame(app, ctx);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn draw_pending(app: &FigApp, ctx: &egui::Context) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let running = app.ui.pending_file_job.as_ref().map(|job| &job.pending);
+    #[cfg(target_arch = "wasm32")]
+    let running: Option<&PendingOpen> = None;
+    let pending = running.into_iter().chain(app.ui.pending_opens.iter());
+    let Some(first) = pending.clone().next() else { return };
+    let title = match first.command {
+        "file.import" | "image.replace" => {
+            let name = first.target.as_ref().map(|target| target.name.clone())
                 .or_else(|| app.session.doc().ok().map(|d| d.name.clone()))
                 .unwrap_or_default();
             trf("Adding to {name}", &[("name", &name)])
         }
-        _ => trn("Opening {n} files as new files", app.ui.pending_opens.len(), &[]),
+        _ => trn("Opening {n} files as new files", pending_count(app), &[]),
     };
     let t = Tokens::get(ctx);
-    let pending = &app.ui.pending_opens;
-    // Shown at once: the frame after this one may block the window while the file opens.
     crate::dialogs::window("", ctx).id(egui::Id::unique("pending_open")).title_bar(false).movable(false).interactable(false).fade_in(false).show(
         ctx,
         |ui| {
@@ -197,13 +392,11 @@ pub fn pending_opens(app: &mut FigApp, ctx: &egui::Context) {
             ui.add_space(12.0);
             for p in pending {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(16.0));
                     ui.label(p.label.as_str());
                 });
             }
             ui.add_space(16.0);
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(12.0));
                 ui.label(egui::RichText::new(tr("Opening the file…")).color(t.text_secondary));
             });
         },

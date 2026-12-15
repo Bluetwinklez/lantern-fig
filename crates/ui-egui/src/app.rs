@@ -81,15 +81,13 @@ impl FigApp {
         }
     }
 
-    /// UI-phase setup that needs a real current `Ui`: fonts/language/theme, interface zoom and the
-    /// render worker. Runs once per frame (pass 0) for the main window, and once per frame for
-    /// every child window (`windows::draw`), never on a logic-only tick.
+    /// Set up fonts, language, theme and zoom once per UI frame, for both the main and child windows.
     fn ui_setup(&mut self, ctx: &egui::Context) {
         self.viewport_setup(ctx);
     }
 
     /// The app-global part of [`Self::ui_setup`] that every window's frame needs: language, fonts,
-    /// theme and `ui.dark`, the render worker, and the interface zoom plan. eframe only calls
+    /// theme, `ui.dark` and the interface zoom plan. eframe only calls
     /// `App::ui` for the root window, so a child must run this itself before it draws; a child that
     /// only runs while the root is minimised still gets theme switches, CJK faces for its own
     /// document, and the right `ui.dark` for its tabs and dialogs.
@@ -154,9 +152,6 @@ impl FigApp {
         // New files take the theme's page colour (existing pages keep theirs).
         self.session.set_ui_dark(dark);
         theme::apply_with(ctx, if dark { theme::Tokens::dark() } else { theme::Tokens::light() }, self.reduce_motion());
-        if self.worker.is_none() {
-            self.worker = Some(render_worker::Worker::new(ctx.clone()));
-        }
     }
 
     /// Draw the whole UI: the main window (the other windows draw themselves).

@@ -30,9 +30,6 @@ pub enum TitleBar {
     Inset,
 }
 
-/// A file being encoded for auto-save: its snapshot and, once done, its bytes.
-pub type AutoSaveEncoding = std::thread::JoinHandle<(lantern_fig_engine::cmd::file::FileSnapshot, lantern_fig_engine::Result<Vec<u8>>)>;
-
 /// The side panels' widths: the least and most a drag of their edge gives, what a double-click on
 /// the edge puts back, and how much of the window they leave the canvas. The limits are Figma's,
 /// measured in the web app: left 240 to 450, right 240 to 500, both 240 by default.

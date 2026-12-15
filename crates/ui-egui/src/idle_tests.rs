@@ -496,6 +496,7 @@ fn a_window_that_stopped_drawing_answers_from_its_logic_passes() {
     assert_eq!((reply.id, name(&h)), (json!(2), "on screen".to_string()));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn auto_save_writes_a_changed_file_then_rests() {
     let dir = std::env::temp_dir().join(format!("lantern-fig-auto-save-{}", std::process::id()));
@@ -514,14 +515,14 @@ fn auto_save_writes_a_changed_file_then_rests() {
     h.frame(vec![]);
     h.time += 1.0;
     h.frame(vec![]);
-    assert!(h.app.ui.auto_saving.is_empty() && h.app.session.ds().unwrap().is_dirty(), "waits for a pause in the changes");
+    assert!(!h.app.async_control.has_in_flight() && h.app.session.ds().unwrap().is_dirty(), "waits for a pause in the changes");
     h.time += crate::AUTO_SAVE_SECS;
-    // The file is encoded on a thread of its own, then written.
+    // Encoding and writing run on a worker.
     let start = Instant::now();
     while h.app.session.ds().unwrap().is_dirty() {
         assert!(start.elapsed() < Duration::from_secs(20), "saved");
         let delay = h.frame(vec![]);
-        assert!(h.app.ui.auto_saving.is_empty() || delay <= Duration::from_millis(100), "looks again for the file being encoded");
+        assert!(!h.app.async_control.has_in_flight() || delay <= Duration::from_millis(100), "looks again for the file being saved");
         std::thread::sleep(Duration::from_millis(5));
     }
     let mut t = Session::empty();

@@ -45,6 +45,8 @@ pub fn open(app: &mut FigApp, name: &str, read: ReadFuture, start: Option<String
         command: "file.open",
         target: None,
         read: Some(read),
+        #[cfg(not(target_arch = "wasm32"))]
+        roots: lantern_fig_engine::file_access::current(),
     });
     app.ui.view_only = Some(ViewOnly { name: name.to_string(), start: start.filter(|s| !s.trim().is_empty()), ..ViewOnly::default() });
 }
@@ -68,7 +70,7 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
 /// Once the file is open: start the presenter (once), or note why it can't be.
 fn begin(app: &mut FigApp) {
     let Some(v) = app.ui.view_only.as_ref() else { return };
-    if v.note.is_some() || !app.ui.pending_opens.is_empty() || (v.presented && app.ui.present.is_some()) {
+    if v.note.is_some() || crate::pending_open::pending_count(app) != 0 || (v.presented && app.ui.present.is_some()) {
         return;
     }
     let note = if v.presented {

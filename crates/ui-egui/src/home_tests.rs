@@ -562,9 +562,7 @@ fn dropping_a_file_without_one_on_disk_opens_it_as_a_new_unsaved_document() {
     let file: egui::DroppedFileHandle = std::sync::Arc::new(DroppedBytes(path.clone(), svg));
     u.frame_raw(egui::RawInput { dropped_files: vec![file], ..Default::default() });
     assert_eq!(u.app.ui.pending_opens.len(), 1);
-    for _ in 0..3 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     assert!(u.app.ui.pending_opens.is_empty());
     assert_eq!(u.app.ui.last_error, None);
     assert_eq!(u.app.session.docs.len(), 1, "the dropped contents open");
@@ -599,6 +597,8 @@ fn a_dropped_file_whose_contents_arrive_later_opens_once_they_do() {
         command: "file.open",
         target: None,
         read: Some(later(&arrived)),
+        #[cfg(not(target_arch = "wasm32"))]
+        roots: None,
     });
     // egui lays a new card out invisibly on its first frame.
     u.frame(vec![]);
@@ -608,9 +608,7 @@ fn a_dropped_file_whose_contents_arrive_later_opens_once_they_do() {
     }
     assert!(u.app.session.docs.is_empty(), "nothing opens before the contents arrive");
     *arrived.borrow_mut() = Some(Ok(svg));
-    for _ in 0..3 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     assert!(u.app.ui.pending_opens.is_empty());
     assert_eq!(u.app.ui.last_error, None);
     assert_eq!(u.app.session.docs.len(), 1, "the contents open");
@@ -630,6 +628,8 @@ fn a_dropped_file_that_cannot_be_read_says_so_and_opens_nothing() {
         command: "file.open",
         target: None,
         read: Some(later(&arrived)),
+        #[cfg(not(target_arch = "wasm32"))]
+        roots: None,
     });
     for _ in 0..3 {
         u.frame(vec![]);
@@ -658,7 +658,7 @@ fn dropping_a_native_file_on_the_home_screen_opens_it() {
     assert_eq!(u.app.ui.pending_opens.len(), 1);
     assert!(u.app.session.docs.is_empty(), "the card is drawn first");
     assert_eq!(u.app.inspect()["pendingOpens"], 1);
-    u.frame(vec![]);
+    u.settle_file_opens();
     assert!(u.app.ui.pending_opens.is_empty());
     assert_eq!(u.app.session.docs.len(), 1);
     assert_eq!(u.app.session.docs[0].path.as_deref(), Some(path.to_string_lossy().as_ref()));
@@ -693,7 +693,7 @@ fn dropping_a_native_file_on_canvas_keeps_its_receiving_document_after_tab_switc
     u.app.session.active = 1;
     assert_eq!(u.app.session.ds().unwrap().uid, other_uid, "the UI switched tabs while the card was displayed");
     assert_eq!(u.app.ui.pending_opens.len(), 1, "the switch happens before dispatch");
-    u.frame(vec![]);
+    u.settle_file_opens();
 
     assert_eq!(u.app.session.ds().unwrap().uid, other_uid, "the user's active tab stays in front");
     let layers = |uid: u64| {
@@ -717,7 +717,7 @@ fn dropping_a_document_on_canvas_opens_it_as_a_new_file() {
     assert!(has_text(&s, "Drop to open"), "dragging a document over the canvas says it opens");
     let s = flat(&u.frame_output(vec![]).shapes);
     assert!(has_text(&s, "Opening as a new file"), "the card says so too");
-    u.frame(vec![]);
+    u.settle_file_opens();
     assert!(u.app.ui.pending_opens.is_empty());
     assert_eq!(u.app.session.docs.len(), 2, "a tab of its own");
     assert_eq!(u.app.session.ds().unwrap().path.as_deref(), Some(path.to_string_lossy().as_ref()), "in front");
@@ -737,9 +737,7 @@ fn a_document_dropped_on_canvas_without_a_file_on_disk_opens_as_a_new_file() {
     let pos = u.app.canvas.rect.center();
     let file: egui::DroppedFileHandle = std::sync::Arc::new(DroppedBytes("Shared.figcraft".into(), bytes));
     u.frame_raw(egui::RawInput { events: vec![Event::PointerMoved(pos)], dropped_files: vec![file], ..Default::default() });
-    for _ in 0..3 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     assert!(u.app.ui.pending_opens.is_empty());
     assert_eq!(u.app.ui.last_error, None);
     assert_eq!(u.app.session.docs.len(), 2, "a tab of its own");
@@ -761,9 +759,7 @@ fn dropping_several_files_on_canvas_places_them_side_by_side() {
     let pos = u.app.canvas.rect.center();
     let files: Vec<egui::DroppedFileHandle> = paths.iter().map(|p| std::sync::Arc::new(Dropped(p.clone())) as egui::DroppedFileHandle).collect();
     u.frame_raw(egui::RawInput { events: vec![Event::PointerMoved(pos)], dropped_files: files, ..Default::default() });
-    for _ in 0..4 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     assert!(u.app.ui.pending_opens.is_empty());
     let doc = u.app.session.doc().unwrap();
     let page = u.app.session.page().unwrap();
@@ -807,7 +803,7 @@ fn canvas_import_uses_queued_page_and_restores_the_page_selected_while_waiting()
     u.app.session.execute("page.select", &json!({"id": second_page})).unwrap();
     u.app.session.execute("select.set", &json!({"ids": [second_page_shape]})).unwrap();
     u.app.session.active = 1;
-    u.frame(vec![]);
+    u.settle_file_opens();
     let target_index = u.app.session.docs.iter().position(|doc| doc.uid == target_uid).unwrap();
     let imported = u.app.session.docs[target_index].doc.node(first_page).unwrap().children[0];
     let doc = &u.app.session.docs[target_index].doc;
@@ -880,9 +876,7 @@ fn queued_canvas_import_is_cancelled_if_its_document_is_closed() {
     u.app.session.docs.remove(target_index);
     u.app.session.active = 0;
 
-    while !u.app.ui.pending_opens.is_empty() {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     assert_eq!(u.app.session.docs.len(), 1);
     assert_eq!(u.app.session.ds().unwrap().uid, other_uid);
     assert_eq!(u.app.session.doc().unwrap(), other_before.as_ref());

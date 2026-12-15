@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! The left panel: file header, File/Assets tabs, pages and the layers tree.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
@@ -743,49 +743,110 @@ pub(crate) struct Row {
     locked_above: bool,
 }
 
-/// The layer rows of the last frame and what they were built from, so a frame where neither the
-/// document, the page, the expanded set nor the filter changed doesn't walk the tree again.
-#[derive(Clone, Default)]
+/// The layer rows and measurements, retained across edits that only affect the canvas.
+#[derive(Clone)]
 struct RowCache {
-    doc: Option<Arc<Document>>,
-    page: Option<NodeId>,
-    expanded: u64,
-    filter: String,
+    doc: Arc<Document>,
+    page: NodeId,
+    expanded: Arc<BTreeSet<NodeId>>,
+    filter: Arc<str>,
+    language: Option<&'static str>,
+    pixels_per_point: f32,
+    font_generation: u64,
     rows: Arc<Vec<Row>>,
-    /// The width the widest row needs to show its whole name ([`widest_row`]).
+    positions: Arc<HashMap<NodeId, usize>>,
     width: f32,
 }
 
-fn hash_expanded(expanded: &BTreeSet<NodeId>) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    expanded.hash(&mut h);
-    h.finish()
+fn same_row_metadata(a: &lantern_fig_doc::Node, b: &lantern_fig_doc::Node) -> bool {
+    a.parent == b.parent
+        && a.children == b.children
+        && a.name == b.name
+        && (!a.name.is_empty() || a.kind.label() == b.kind.label())
+        && a.is_page() == b.is_page()
+        && a.kind.is_frame_like() == b.kind.is_frame_like()
+        && matches!(a.kind, NodeKind::Section { .. }) == matches!(b.kind, NodeKind::Section { .. })
+        && matches!(a.kind, NodeKind::BooleanOp { .. }) == matches!(b.kind, NodeKind::BooleanOp { .. })
+        && a.visible == b.visible
+        && a.locked == b.locked
+        && a.hides_contents() == b.hides_contents()
+        && vertical_flow(a) == vertical_flow(b)
 }
 
-/// The rows to list: the expanded tree, or the layers matching `filter` (lowercase).
-pub(crate) fn rows_for(ui: &Ui, doc: &Arc<Document>, page: NodeId, expanded: &BTreeSet<NodeId>, filter: &str) -> Arc<Vec<Row>> {
-    let ex = if filter.is_empty() { hash_expanded(expanded) } else { 0 };
-    let id = Id::unique("layer_rows");
-    let fresh = ui
-        .data(|d| d.get_temp::<RowCache>(id))
-        .filter(|c| c.doc.as_ref().is_some_and(|d| Arc::ptr_eq(d, doc)) && c.page == Some(page) && c.expanded == ex && c.filter == filter);
-    if let Some(c) = fresh {
-        return c.rows;
+fn same_layer_rows(old: &Document, new: &Document) -> bool {
+    // Bound validation on large replacements. The persistent node map skips shared subtrees.
+    new.changed_ids(old, 4096).is_some_and(|changed| {
+        changed.into_iter().all(|id| old.node(id).zip(new.node(id)).is_some_and(|(a, b)| same_row_metadata(a, b)))
+    })
+}
+
+pub(crate) fn invalidate_font_widths(ctx: &egui::Context) {
+    let id = Id::unique("layer_row_fonts");
+    ctx.data_mut(|data| {
+        let generation = data.get_temp::<u64>(id).unwrap_or(0);
+        data.insert_temp(id, generation.wrapping_add(1));
+    });
+}
+
+fn layer_rows(ui: &Ui, doc: &Arc<Document>, page: NodeId, expanded: &BTreeSet<NodeId>, filter: &str) -> RowCache {
+    let id = layer_rows_id(ui);
+    let language = crate::i18n::current().map(|lang| lang.code);
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let (cached, font_generation) = ui.data(|d| {
+        (d.get_temp::<RowCache>(id), d.get_temp::<u64>(Id::unique("layer_row_fonts")).unwrap_or(0))
+    });
+    if let Some(mut cached) = cached
+        && cached.page == page
+        && cached.filter.as_ref() == filter
+        && (!filter.is_empty() || cached.expanded.as_ref() == expanded)
+        && cached.language == language
+        && cached.pixels_per_point == pixels_per_point
+        && cached.font_generation == font_generation
+    {
+        if Arc::ptr_eq(&cached.doc, doc) {
+            return cached;
+        }
+        if same_layer_rows(&cached.doc, doc) {
+            // Compare the next edit against the latest snapshot, even in a long drag.
+            cached.doc = doc.clone();
+            ui.data_mut(|d| d.insert_temp(id, cached.clone()));
+            return cached;
+        }
     }
     let rows = Arc::new(listed_rows(doc, page, expanded, filter));
+    let positions = Arc::new(rows.iter().enumerate().map(|(i, row)| (row.id, i)).collect());
     // Outside the context's data lock: laying out the names takes the context too.
     let width = widest_row(ui, doc, page, &rows);
-    ui.data_mut(|d| {
-        d.insert_temp(id, RowCache { doc: Some(doc.clone()), page: Some(page), expanded: ex, filter: filter.to_string(), rows: rows.clone(), width })
-    });
-    rows
+    let expanded = if filter.is_empty() { Arc::new(expanded.clone()) } else { Arc::default() };
+    let cached = RowCache {
+        doc: doc.clone(),
+        page,
+        expanded,
+        filter: Arc::from(filter),
+        language,
+        pixels_per_point,
+        font_generation,
+        rows,
+        positions,
+        width,
+    };
+    ui.data_mut(|d| d.insert_temp(id, cached.clone()));
+    cached
 }
 
-/// The width the rows [`rows_for`] last listed need to show their names in full, from the
-/// panel's left edge (0 before any were listed).
+#[cfg(test)]
+pub(crate) fn rows_for(ui: &Ui, doc: &Arc<Document>, page: NodeId, expanded: &BTreeSet<NodeId>, filter: &str) -> Arc<Vec<Row>> {
+    layer_rows(ui, doc, page, expanded, filter).rows
+}
+
+fn layer_rows_id(ui: &Ui) -> Id {
+    Id::unique(("layer_rows", ui.ctx().viewport_id()))
+}
+
+/// The width the last listed rows need to show their names in full, from the panel's left edge.
 pub(crate) fn list_width(ui: &Ui) -> f32 {
-    ui.data(|d| d.get_temp::<RowCache>(Id::unique("layer_rows"))).map_or(0.0, |c| c.width)
+    let id = layer_rows_id(ui);
+    ui.data(|d| d.get_temp::<RowCache>(id)).map_or(0.0, |c| c.width)
 }
 
 /// A name's room on a row stops growing here: a name of thousands of characters (#1650) elides
@@ -1179,11 +1240,10 @@ fn finish_sweep(app: &mut FigApp, ui: &mut Ui, sw: Sweep) {
 
 /// A click on row `id`: plain selects it, Shift extends from the anchor, Cmd (or Shift without an
 /// anchor) toggles it.
-fn select_clicked(app: &mut FigApp, rows: &[Row], sel: &[NodeId], id: NodeId, m: egui::Modifiers) {
+fn select_clicked(app: &mut FigApp, list: &RowCache, sel: &[NodeId], id: NodeId, m: egui::Modifiers) {
     app.ui.layers_focus = true;
     app.ui.pages_focus = None;
-    let order: Vec<NodeId> = rows.iter().map(|r| r.id).collect();
-    let pos = |x: NodeId| order.iter().position(|o| *o == x);
+    let pos = |x: NodeId| list.positions.get(&x).copied();
     let live = live_anchor(app, sel);
     let anchor = live.and_then(pos);
     if m.shift
@@ -1192,15 +1252,15 @@ fn select_clicked(app: &mut FigApp, rows: &[Row], sel: &[NodeId], id: NodeId, m:
         // Shift: the visible rows from the anchor to here (added to the selection with Cmd).
         let (lo, hi) = (ai.min(bi), ai.max(bi));
         let mut s: Vec<NodeId> = if m.command { sel.to_vec() } else { vec![] };
-        for x in order.get(lo..=hi).unwrap_or_default() {
-            if !s.contains(x) {
-                s.push(*x);
+        let mut members: HashSet<_> = s.iter().copied().collect();
+        for row in list.rows.get(lo..=hi).unwrap_or_default() {
+            if members.insert(row.id) {
+                s.push(row.id);
             }
         }
         // A layer under a selected ancestor is covered by it, not a member of its own.
         if let Ok(ds) = app.session.ds() {
-            let all = s.clone();
-            s.retain(|x| !ds.doc.ancestors(*x).iter().any(|a| all.contains(a)));
+            s.retain(|x| !ds.doc.ancestors(*x).iter().any(|a| members.contains(a)));
         }
         app.run("select.set", json!({"ids": s}));
     } else if m.shift || m.command {
@@ -1441,19 +1501,20 @@ fn layers(app: &mut FigApp, ui: &mut Ui) {
     // "Collapse layers" and manual collapsing stick.
     let reveal = reveal_selection(app, &doc, page, &sel);
     let filter = app.ui.layer_filter.trim().to_lowercase();
-    let rows = rows_for(ui, &doc, page, &app.ui.expanded, &filter);
+    let list = layer_rows(ui, &doc, page, &app.ui.expanded, &filter);
+    let rows = list.rows.as_slice();
     // The rows are as wide as the panel, or as the widest name needs: the list then scrolls
     // sideways too, so long and deeply nested names read in full without widening the sidebar,
     // as the reference app's Layers panel does with its horizontal scrollbar (#1904).
     let row_w = w.max(list_width(ui));
-    let mut scroll_to = if reveal { sel.first().and_then(|s| rows.iter().position(|r| r.id == *s)) } else { None };
+    let mut scroll_to = if reveal { sel.first().and_then(|s| list.positions.get(s).copied()) } else { None };
     // A rename in progress ends when its layer isn't listed any more; Tab / Shift+Tab commit it and
     // go on to the next / previous row.
     let mut rename_row: Option<(usize, NodeId, usize)> = None;
     let mut rename_next: Option<NodeId> = None;
     let renaming = app.ui.rename.is_some();
     if let Some(rn) = app.ui.rename {
-        match rows.iter().position(|r| r.id == rn.id) {
+        match list.positions.get(&rn.id).copied() {
             None => app.ui.rename = None,
             Some(i) => {
                 if rn.start {
@@ -1693,7 +1754,7 @@ fn layers(app: &mut FigApp, ui: &mut Ui) {
             d.remove::<(NodeId, f64)>(Id::unique("layer_drag_hold"));
         });
         if let (Some(_), Some((target, zone))) = (dragging, drop) {
-            drop_layers(app, &doc, &rows, &moving, target, zone);
+            drop_layers(app, &doc, rows, &moving, target, zone);
         }
     }
     if let Ok(ds) = app.session.ds_mut() {
@@ -1728,7 +1789,7 @@ fn layers(app: &mut FigApp, ui: &mut Ui) {
         a11y::refocus_row(&mut app.ui.nav);
     }
     if let Some((id, m)) = clicked {
-        select_clicked(app, &rows, &sel, id, m);
+        select_clicked(app, &list, &sel, id, m);
     }
     let _ = Color32::TRANSPARENT;
 }

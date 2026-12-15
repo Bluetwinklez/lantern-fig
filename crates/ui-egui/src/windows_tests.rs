@@ -366,6 +366,8 @@ fn rects_in(path: &std::path::Path) -> usize {
 fn settle(ctx: &egui::Context, app: &mut FigApp) {
     for _ in 0..4 {
         frame(ctx, app, false);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::control_async::finish_saves(app);
     }
 }
 
@@ -480,6 +482,8 @@ fn one_save_saves_every_untitled_file_of_the_window_then_closes() {
     crate::windows::answer_close(&mut app, &ctx, crate::windows::CloseAnswer::Save);
     for _ in 0..8 {
         frame(&ctx, &mut app, false);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::control_async::finish_saves(&mut app);
         assert!(!app.ui.confirm_close, "not asked again");
     }
     assert_eq!(asked.get(), 2);

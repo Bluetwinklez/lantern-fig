@@ -20,13 +20,42 @@ use serde_json::{Value, json};
 use crate::FigApp;
 use crate::control::{ControlReply, ControlRequest, in_document};
 
-enum DoneSave {
-    Control { id: Value, reply: Sender<ControlReply>, result: Result<CompletedNativeSave, String> },
-    Ui(Result<CompletedNativeSave, String>),
+/// Start a desktop file job with the renderer's stack budget and the caller's file access roots.
+pub(crate) fn spawn_file_job<T: Send + 'static>(
+    name: &str,
+    ctx: &Context,
+    roots: Option<Arc<Roots>>,
+    run: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<Receiver<T>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let repaint = ctx.clone();
+    let viewport = ctx.viewport_id();
+    std::thread::Builder::new().name(name.into()).stack_size(lantern_fig_render::RENDER_STACK).spawn(move || {
+        // Wake the viewport even if a job panics and drops its sender.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lantern_fig_engine::file_access::confined(roots.as_ref(), run)));
+        if let Ok(result) = result {
+            let _ = tx.send(result);
+        } else {
+            drop(tx);
+        }
+        repaint.request_repaint_of(viewport);
+    })?;
+    Ok(rx)
 }
 
-/// Completion channel for background saves that need a fast UI-thread commit once their disk write
-/// finishes.
+enum DoneSave {
+    Control { id: Value, reply: Sender<ControlReply>, result: Result<CompletedNativeSave, String> },
+    Ui { result: Result<CompletedNativeSave, String>, save_as: bool },
+    Auto(Result<CompletedNativeSave, String>),
+}
+
+struct QueuedSave {
+    uid: u64,
+    roots: Option<Arc<Roots>>,
+    path: Option<String>,
+}
+
+/// Completion channel for disk writes that need a UI-thread commit.
 pub(crate) struct AsyncControl {
     tx: Sender<DoneSave>,
     rx: Receiver<DoneSave>,
@@ -34,13 +63,15 @@ pub(crate) struct AsyncControl {
     /// The tabs Save was chosen in while a save was being written: each is saved in turn once
     /// that one is committed, whichever tab is in front by then, under the file access roots the
     /// choice was made in (an agent's shortcut keeps its own).
-    save_again: Vec<(u64, Option<Arc<Roots>>)>,
+    save_again: Vec<QueuedSave>,
+    pub(crate) auto_error: bool,
+    pub(crate) auto_batch: std::collections::VecDeque<(u64, u64)>,
 }
 
 impl Default for AsyncControl {
     fn default() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        Self { tx, rx, in_flight: 0, save_again: Vec::new() }
+        Self { tx, rx, in_flight: 0, save_again: Vec::new(), auto_error: false, auto_batch: Default::default() }
     }
 }
 
@@ -59,6 +90,7 @@ pub(crate) fn poll(app: &mut FigApp, ctx: &Context) {
     }
     completed.into_iter().for_each(|done| finish(app, done));
     ctx.request_repaint();
+    crate::windows::repaint_others(app, ctx);
 }
 
 /// Test hook: wait for the saves in flight and commit them, as the frames that follow would.
@@ -78,17 +110,37 @@ fn finish(app: &mut FigApp, done: DoneSave) {
             let res = result.map(|saved| saved.commit(&mut app.session));
             let _ = reply.send(ControlReply { id, result: res });
         }
-        DoneSave::Ui(Ok(saved)) => {
+        DoneSave::Ui { result: Ok(saved), save_as } => {
             let r = saved.commit(&mut app.session);
-            app.toast_saved(&r);
+            if save_as {
+                crate::dialogs::file_saved(app, &r);
+            } else {
+                app.toast_saved(&r);
+            }
         }
-        DoneSave::Ui(Err(err)) => app.show_error(err),
+        DoneSave::Ui { result: Err(err), .. } => app.show_error(err),
+        DoneSave::Auto(Ok(saved)) => {
+            let r = saved.commit_auto(&mut app.session);
+            if r.get("warnings").is_some() {
+                app.toast_saved(&r);
+            }
+        }
+        DoneSave::Auto(Err(err)) => {
+            app.async_control.auto_error = true;
+            app.toast(crate::i18n::trf("Couldn't save automatically: {error}", &[("error", &err)]));
+        }
     }
     while !app.async_control.has_in_flight() && !app.async_control.save_again.is_empty() {
-        let (uid, roots) = app.async_control.save_again.remove(0);
+        let QueuedSave { uid, roots, path } = app.async_control.save_again.remove(0);
         let Some(i) = app.session.docs.iter().position(|d| d.uid == uid) else { continue };
         let front = std::mem::replace(&mut app.session.active, i);
-        lantern_fig_engine::file_access::confined(roots.as_ref(), || app.save_in_background());
+        lantern_fig_engine::file_access::confined(roots.as_ref(), || {
+            if let Some(path) = path {
+                app.save_to_picked_path(path);
+            } else {
+                app.save_in_background();
+            }
+        });
         if front < app.session.docs.len() {
             app.session.active = front;
         }
@@ -113,37 +165,31 @@ fn write(prepared: PreparedNativeSave, roots: Option<&Arc<Roots>>) -> Result<Com
 /// Spawn a background native save for the UI Save action (`Cmd/Ctrl+S`). Returns `true` if handled
 /// (either spawned or failed with an error toast), or `false` to fall back to synchronous save /
 /// Save As dialog.
-pub(crate) fn spawn_ui_save(app: &mut FigApp) -> bool {
+pub(crate) fn spawn_ui_save(app: &mut FigApp, path: Option<&str>) -> bool {
+    let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
     if app.async_control.has_in_flight() {
         if let Ok(uid) = app.session.ds().map(|d| d.uid) {
-            let roots = lantern_fig_engine::file_access::current();
-            let same = |(u, r): &(u64, Option<Arc<Roots>>)| *u == uid && r.as_ref().map(Arc::as_ptr) == roots.as_ref().map(Arc::as_ptr);
+            let same = |save: &QueuedSave| {
+                save.uid == uid && save.roots.as_ref().map(Arc::as_ptr) == roots.as_ref().map(Arc::as_ptr) && save.path.as_deref() == path
+            };
             if !app.async_control.save_again.iter().any(same) {
-                app.async_control.save_again.push((uid, roots));
+                app.async_control.save_again.push(QueuedSave { uid, roots, path: path.map(str::to_owned) });
             }
         }
         return true;
     }
-    // The worker writes under the roots this frame runs in (a shortcut an agent sent keeps its own).
-    let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
-    let prepared = lantern_fig_engine::file_access::confined(roots.as_ref(), || PreparedNativeSave::prepare(&mut app.session, &json!({})));
+    let prepared = lantern_fig_engine::file_access::confined(roots.as_ref(), || match path {
+        Some(path) => PreparedNativeSave::prepare_as(&mut app.session, path),
+        None => PreparedNativeSave::prepare(&mut app.session, &json!({})),
+    });
     match prepared {
         Ok(Some(prepared)) => {
-            let tx = app.async_control.tx.clone();
-            let repaint = app.ui_context.clone();
-            let spawned = std::thread::Builder::new().name("lantern-fig-save".into()).stack_size(lantern_fig_render::RENDER_STACK).spawn(move || {
-                let _ = tx.send(DoneSave::Ui(write(prepared, roots.as_ref())));
-                if let Some(ctx) = repaint {
-                    ctx.request_repaint();
-                }
-            });
-            match spawned {
-                Ok(_) => {
-                    app.async_control.in_flight += 1;
-                    true
-                }
-                Err(_) => false,
+            let save_as = path.is_some();
+            match spawn_save(app, prepared, roots, move |result| DoneSave::Ui { result, save_as }) {
+                Ok(()) => app.toast(crate::i18n::tr("Saving…")),
+                Err(err) => app.show_error(err.to_string()),
             }
+            true
         }
         Ok(None) => false,
         Err(err) => {
@@ -151,6 +197,34 @@ pub(crate) fn spawn_ui_save(app: &mut FigApp) -> bool {
             true
         }
     }
+}
+
+pub(crate) fn spawn_auto_save(app: &mut FigApp, uid: u64) -> Result<(), String> {
+    let roots = app.automation_roots.clone();
+    let prepared = lantern_fig_engine::file_access::confined(roots.as_ref(), || PreparedNativeSave::prepare_auto(&mut app.session, uid))
+        .map_err(|err| err.to_string())?;
+    if let Some(prepared) = prepared {
+        spawn_save(app, prepared, roots, DoneSave::Auto).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn spawn_save(
+    app: &mut FigApp,
+    prepared: PreparedNativeSave,
+    roots: Option<Arc<Roots>>,
+    done: impl FnOnce(Result<CompletedNativeSave, String>) -> DoneSave + Send + 'static,
+) -> std::io::Result<()> {
+    let tx = app.async_control.tx.clone();
+    let repaint = app.ui_context.clone();
+    std::thread::Builder::new().name("lantern-fig-save".into()).stack_size(lantern_fig_render::RENDER_STACK).spawn(move || {
+        let _ = tx.send(done(write(prepared, roots.as_ref())));
+        if let Some(ctx) = repaint {
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
+    })?;
+    app.async_control.in_flight += 1;
+    Ok(())
 }
 
 /// Intercept slow control requests (`ui.render` and native `engine.execute("file.save")`) and run

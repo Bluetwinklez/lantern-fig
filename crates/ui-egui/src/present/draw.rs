@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::actions::texture_scale;
 use super::layout::{Layout, Place, hotspots};
-use super::transition::{smart_interpolate, transition_frames};
+use super::transition::transition_frames;
 use super::{ACCENT, Color32, CornerRadius, FLASH_SECS, NodeId, OverlayState, Presenter, Rect, Stroke, StrokeKind, Transition, pos2, vec2};
 
 pub(super) fn draw(p: &mut Presenter, painter: &egui::Painter, ctx: &egui::Context, l: &Layout, now: f64) {
@@ -11,7 +11,7 @@ pub(super) fn draw(p: &mut Presenter, painter: &egui::Painter, ctx: &egui::Conte
     let to_tex = p.texture(ctx, &l.disp, p.current, px, now);
     // Transition progress.
     let mut drawn = false;
-    if let Some(a) = &p.anim {
+    if let Some(a) = &mut p.anim {
         let raw = ((now - a.start) / a.dur.max(1e-3)).clamp(0.0, 1.0);
         if raw >= 1.0 {
             p.anim = None;
@@ -22,7 +22,8 @@ pub(super) fn draw(p: &mut Presenter, painter: &egui::Painter, ctx: &egui::Conte
             if matches!(a.transition, Transition::SmartAnimate) {
                 #[cfg(not(target_arch = "wasm32"))]
                 let t0 = std::time::Instant::now();
-                let tmp = smart_interpolate(&a.from_doc, a.from_frame, &l.disp, p.current, e);
+                let plan = a.smart_plan.for_frame(p.rev, &a.from_doc, a.from_frame, &l.disp, p.current);
+                let tmp = plan.interpolate(&a.from_doc, a.from_frame, &l.disp, p.current, e);
                 let bounds = lantern_fig_render::export_bounds(&tmp, p.current);
                 if let Some(b) = bounds
                     && let Some(pix) = lantern_fig_render::render_node(&tmp, p.current, texture_scale(ctx, b, px))

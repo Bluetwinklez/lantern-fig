@@ -41,8 +41,20 @@ fn an_ios_layout_writes_its_image_set_into_the_folder_picked() {
     let mut s = Session::new();
     let ids = rectangles(&mut s, 1);
     let mut app = FigApp::new(s, Box::new(Folder(dir.clone())));
+    let ctx = crate::framework::headless_context();
+    app.ui_context = Some(ctx.clone());
     export_files(&mut app, json!({"ids": ids, "layout": "ios"}));
-    app.poll_dialog(&egui::Context::default());
+    app.poll_dialog(&ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert!(app.ui.export_flight.is_some(), "the editor started a batch worker");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.ui.export_flight.is_some() {
+            assert!(std::time::Instant::now() < deadline, "export finished");
+            ctx.run_ui(egui::RawInput::default(), |ui| crate::export_panel::export_progress(&mut app, ui.ctx())).textures_delta.clear();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
     let set = dir.join("rectangle.imageset");
     assert!(set.join("Contents.json").is_file() && set.join("rectangle@3x.png").is_file(), "{set:?}");
     assert_eq!(toast(&app), "Exported 4 files");

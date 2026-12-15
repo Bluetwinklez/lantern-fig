@@ -228,6 +228,8 @@ pub(crate) fn open(u: &crate::UiState) -> bool {
 pub fn show(app: &mut FigApp, ctx: &Context) {
     // Dropped files waiting to open: their card, then (once it has shown) the files.
     crate::pending_open::pending_opens(app, ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::export_panel::export_progress(app, ctx);
     crate::import_report::show(app, ctx);
     crate::missing_fonts::show(app, ctx);
     crate::sampled_color::show(app, ctx);

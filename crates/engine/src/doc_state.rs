@@ -203,6 +203,11 @@ impl DocState {
         st
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn assign_new_uid(&mut self) {
+        self.uid = NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn with_images_left_in_file(mut self, path: &str, count: usize) -> Self {
         self.images_left_in_file = (count > 0).then(|| (path.to_string(), count));
         self

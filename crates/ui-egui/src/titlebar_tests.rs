@@ -334,6 +334,8 @@ fn save_in_the_tab_question_saves_then_closes() {
     u.frame(vec![Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
     for _ in 0..3 {
         u.frame(vec![]);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::control_async::finish_saves(&mut u.app);
     }
     assert!(!open(&u, uid), "saved, then closed");
     assert!(std::fs::metadata(&path).unwrap().len() > saved, "the rectangle was saved");

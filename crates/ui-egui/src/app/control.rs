@@ -112,7 +112,7 @@ impl FigApp {
         state["navBar"] = json!({"autoHide": self.session.prefs.nav_bar_auto_hide, "out": self.ui.nav_bar_out});
         // Set apart from the literal above, which is at the macro recursion limit.
         state["uiScale"] = json!({"choice": self.session.prefs.ui_scale, "zoom": self.ui.ui_scale.zoom, "drawn": self.ui.ui_scale.drawn, "limited": self.ui.ui_scale.limited});
-        state["pendingOpens"] = json!(self.ui.pending_opens.len());
+        state["pendingOpens"] = json!(crate::pending_open::pending_count(self));
         state["missingFonts"] = json!(self.ui.missing_fonts.as_ref().map(missing_fonts::Shown::inspect));
         state["presentTabs"] = tabs::present_tabs_inspect(self);
         state["viewOnly"] = json!(self.ui.view_only.as_ref().map(crate::view_only::ViewOnly::inspect));

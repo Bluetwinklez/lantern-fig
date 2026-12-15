@@ -392,6 +392,7 @@ pub fn install_fonts(ctx: &Context, system: bool, cjk: u8) {
     // Through the runtime's font loader: it records what framework text reads of the definitions
     // (the semibold family Lantern Fig defines above), and a pass that installs them is laid out again.
     lantern_ui::fonts::load(ctx, fonts);
+    crate::layers::invalidate_font_widths(ctx);
 }
 
 /// The system's colour emoji face. Desktop only: the web build draws no colour glyphs, and Noto

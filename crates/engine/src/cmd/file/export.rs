@@ -370,12 +370,40 @@ fn deliver<'a>(dir: Option<&str>, zip: bool, members: &mut Vec<(&'a str, Vec<u8>
 }
 
 pub(super) fn export_layers(s: &mut Session, p: &Value) -> Result<Value> {
-    let cmd = "file.exportLayers";
     let doc = s.doc()?;
+    let ids = export_targets("file.exportLayers", s, p)?;
+    export_layers_for(doc, s.page()?, ids, p, |_, _| {})
+}
+
+/// The immutable inputs for a batch export. Target validation matches the file command.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct BatchExport {
+    doc: Arc<Document>,
+    page: NodeId,
+    ids: Vec<NodeId>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BatchExport {
+    pub fn prepare(s: &Session, p: &Value) -> Result<Self> {
+        crate::cmd::refuse_unknown_params("file.exportLayers", p)?;
+        let ds = s.ds()?;
+        let ids = export_targets("file.exportLayers", s, p)?;
+        Ok(Self { doc: ds.doc.clone(), page: ds.page, ids })
+    }
+
+    pub fn write(self, p: &Value, progress: impl FnMut(usize, usize)) -> Result<Value> {
+        export_layers_for(&self.doc, self.page, self.ids, p, progress)
+    }
+}
+
+fn export_layers_for(
+    doc: &Document, page: NodeId, mut ids: Vec<NodeId>, p: &Value, mut progress: impl FnMut(usize, usize),
+) -> Result<Value> {
+    let cmd = "file.exportLayers";
     let assets = boolean(p, "assets").unwrap_or(false);
-    let mut ids = export_targets(cmd, s, p)?;
     if ids.is_empty() {
-        ids = if assets { vec![s.page()?] } else { exportable_layers(doc, s.page()?) };
+        ids = if assets { vec![page] } else { exportable_layers(doc, page) };
     }
     let layout = super::app_layout::layout_param(cmd, p)?;
     if assets && layout.is_some() {
@@ -399,7 +427,9 @@ pub(super) fn export_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let compat = vd_compat_param(cmd, p)?;
     // And a color profile for every PNG, JPG and WebP.
     let profile = color_profile_param(cmd, p)?;
-    let mut files = Vec::with_capacity(jobs.len());
+    let total = jobs.len() + extra.len();
+    progress(0, total);
+    let mut files = Vec::with_capacity(total);
     for job in &jobs {
         let setting = ExportSetting {
             print: print.unwrap_or(job.setting.print),
@@ -415,12 +445,14 @@ pub(super) fn export_layers(s: &mut Session, p: &Value) -> Result<Value> {
         }
         deliver(dir.as_deref(), zip, &mut members, &job.file, bytes, &mut f)?;
         files.push(f);
+        progress(files.len(), total);
     }
     // Files a layout adds beside the images (an iOS image set's Contents.json).
     for (name, bytes) in &extra {
         let mut f = json!({"name": name, "bytes": bytes.len()});
         deliver(dir.as_deref(), zip, &mut members, name, bytes.clone(), &mut f)?;
         files.push(f);
+        progress(files.len(), total);
     }
     let with_settings: std::collections::BTreeSet<NodeId> = jobs.iter().map(|j| j.id).collect();
     let mut r = json!({"files": files, "skipped": ids.len().saturating_sub(with_settings.len())});

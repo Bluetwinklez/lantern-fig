@@ -70,12 +70,53 @@ impl Session {
     /// Run a command by id. Mutations become one undo step; a failure or panic leaves the document
     /// as it was.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
+        self.execute_with(id, params, |session, spec, params| (spec.run)(session, params))
+    }
+
+    pub(crate) fn execute_with(
+        &mut self,
+        id: &str,
+        params: &Value,
+        run: impl FnOnce(&mut Self, &CommandSpec, &Value) -> Result<Value>,
+    ) -> Result<Value> {
+        self.execute_transaction(id, params, run, |s, spec, before, result| s.normalize_edit(spec, before, result))
+    }
+
+    /// Apply a staged edit through the usual command checks, using its already normalized result.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn execute_staged_import(
+        &mut self,
+        params: &Value,
+        normalized: Arc<Document>,
+        apply: impl FnOnce(&mut Self) -> Result<Value>,
+    ) -> Result<Value> {
+        self.execute_transaction(
+            "file.import",
+            params,
+            |s, _, _| apply(s),
+            |s, _, before, _| {
+                if let Some((_, _, _, uid)) = before
+                    && let Some(ds) = s.docs.iter_mut().find(|d| d.uid == *uid)
+                {
+                    ds.doc = normalized;
+                }
+            },
+        )
+    }
+
+    fn execute_transaction(
+        &mut self,
+        id: &str,
+        params: &Value,
+        run: impl FnOnce(&mut Self, &CommandSpec, &Value) -> Result<Value>,
+        normalize: impl FnOnce(&mut Self, &CommandSpec, &Option<(Arc<Document>, Vec<NodeId>, NodeId, u64)>, &mut Value),
+    ) -> Result<Value> {
         let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         crate::cmd::refuse_unknown_params(id, params)?;
         // A disk refresh manages its own saved baselines and skips busy/live documents. Running
         // edit bookkeeping here would end previews, normalise replacements and mark them dirty.
         if id == "file.refresh" {
-            return guard::run(id, || (spec.run)(self, params));
+            return guard::run(id, || run(self, spec, params));
         }
         board::refuse_on_board(self, id)?;
         // Revert replaces the document's uid: refuse before ending previews or syncing branches.
@@ -86,7 +127,7 @@ impl Session {
         self.apply_view_prefs();
         if textpreview::COMMANDS.contains(&id) {
             // A live preview is no edit: no undo step, normalisation or rollback here.
-            let r = guard::run(id, || (spec.run)(self, params));
+            let r = guard::run(id, || run(self, spec, params));
             if r.is_err() {
                 textpreview::end(self);
             }
@@ -109,7 +150,7 @@ impl Session {
         // context so the panic does not clear the group's buffered events.
         let group_depth_before = self.group_depth;
         let pending_events_before = self.pending_events.len();
-        let result = guard::run(id, || (spec.run)(self, params))
+        let result = guard::run(id, || run(self, spec, params))
             .and_then(|v| self.check_instance_structure(id, &before).map(|()| v))
             .and_then(|v| self.check_preview(id, &before).map(|()| v))
             .and_then(|v| self.check_live_access(id, &before).map(|()| v))
@@ -117,7 +158,7 @@ impl Session {
             // Normalising is part of the command: a panic in it rolls the edit back too (#1085).
             .and_then(|mut v| {
                 guard::run(id, || {
-                    self.normalize_edit(spec, &before, &mut v);
+                    normalize(self, spec, &before, &mut v);
                     Ok(v)
                 })
             });

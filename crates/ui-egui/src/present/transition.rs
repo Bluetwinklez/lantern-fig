@@ -100,88 +100,125 @@ fn lerp_paints(from: &[Paint], to: &mut [Paint], t: f64) {
 /// opacity, corner radius and solid fill colours; layers only in the destination fade in and
 /// layers only in the source are copied in and fade out. Render `to_root` of the result.
 pub fn smart_interpolate(from: &Document, from_root: NodeId, to: &Document, to_root: NodeId, t: f64) -> Document {
-    let mut out = to.clone();
-    // Springs and back easings go past 1 before they settle: matched layers overshoot too.
     if !t.is_finite() || t == 1.0 {
-        return out;
+        return to.clone();
     }
-    let t = t.max(-1.0);
-    let fade = t.clamp(0.0, 1.0);
-    let pairs = match_layers(from, from_root, to, to_root);
-    let src_of: HashMap<NodeId, NodeId> = pairs.iter().map(|(f, d)| (*d, *f)).collect();
-    let dst_of: HashMap<NodeId, NodeId> = pairs.iter().copied().collect();
-    let fw_inv = from.world_transform(from_root).inverse();
-    let tw_inv = to.world_transform(to_root).inverse();
-    if let (Some(fr), Some(m)) = (from.node(from_root), out.node_mut(to_root)) {
-        lerp_paints(&fr.fills, &mut m.fills, t);
+    SmartPlan::new(from, from_root, to, to_root).interpolate(from, from_root, to, to_root, t)
+}
+
+#[derive(Default)]
+pub(super) struct SmartPlanCache(Option<(u64, NodeId, SmartPlan)>);
+
+impl SmartPlanCache {
+    pub(super) fn for_frame(
+        &mut self, revision: u64, from: &Document, from_root: NodeId, to: &Document, to_root: NodeId,
+    ) -> &SmartPlan {
+        let cached = self.0.get_or_insert_with(|| (revision, to_root, SmartPlan::new(from, from_root, to, to_root)));
+        if cached.0 != revision || cached.1 != to_root {
+            *cached = (revision, to_root, SmartPlan::new(from, from_root, to, to_root));
+        }
+        &cached.2
     }
-    let mut interp: HashMap<NodeId, Affine> = HashMap::new();
-    interp.insert(to_root, Affine::IDENTITY);
-    let mut faded: HashSet<NodeId> = HashSet::new();
-    for id in to.subtree(to_root).into_iter().skip(1) {
-        let Some(n) = to.node(id) else { continue };
-        let parent = n.parent.unwrap_or(to_root);
-        let p_interp = interp.get(&parent).copied().unwrap_or(Affine::IDENTITY);
-        match src_of.get(&id).and_then(|s| from.node(*s).map(|sn| (*s, sn))) {
-            Some((s, sn)) => {
-                let rel_s = fw_inv * from.world_transform(s);
-                let rel_d = tw_inv * to.world_transform(id);
-                let (w, h) = (lerp(sn.width, n.width, t).max(0.0), lerp(sn.height, n.height, t).max(0.0));
-                let xf = lerp_transform(rel_s, (sn.width, sn.height), rel_d, (n.width, n.height), (w, h), t);
-                interp.insert(id, xf);
-                if let Some(m) = out.node_mut(id) {
-                    m.width = w;
-                    m.height = h;
-                    m.transform = p_interp.inverse() * xf;
-                    m.opacity = lerp(f64::from(sn.opacity), f64::from(n.opacity), fade) as f32;
-                    for (r, (a, b)) in m.corners.radii.iter_mut().zip(sn.corners.radii.iter().zip(n.corners.radii.iter())) {
-                        *r = lerp(*a, *b, t).max(0.0);
+}
+
+/// Correspondence and traversal order for one pair of prototype states.
+pub(super) struct SmartPlan {
+    src_of: HashMap<NodeId, NodeId>,
+    dst_of: HashMap<NodeId, NodeId>,
+    target_layers: Vec<NodeId>,
+    fading_roots: Vec<NodeId>,
+}
+
+impl SmartPlan {
+    pub(super) fn new(from: &Document, from_root: NodeId, to: &Document, to_root: NodeId) -> Self {
+        let pairs = match_layers(from, from_root, to, to_root);
+        let src_of = pairs.iter().map(|&(f, d)| (d, f)).collect();
+        let dst_of: HashMap<_, _> = pairs.into_iter().collect();
+        let target_layers = to.subtree(to_root).into_iter().skip(1).collect();
+        let fading_roots = from
+            .subtree(from_root)
+            .into_iter()
+            .skip(1)
+            .filter(|id| !dst_of.contains_key(id))
+            .filter(|id| from.node(*id).and_then(|n| n.parent).is_some_and(|p| p == from_root || dst_of.contains_key(&p)))
+            .collect();
+        Self { src_of, dst_of, target_layers, fading_roots }
+    }
+
+    pub(super) fn interpolate(&self, from: &Document, from_root: NodeId, to: &Document, to_root: NodeId, t: f64) -> Document {
+        let mut out = to.clone();
+        // Springs and back easings go past 1 before they settle: matched layers overshoot too.
+        if !t.is_finite() || t == 1.0 {
+            return out;
+        }
+        let t = t.max(-1.0);
+        let fade = t.clamp(0.0, 1.0);
+        let fw_inv = from.world_transform(from_root).inverse();
+        let tw_inv = to.world_transform(to_root).inverse();
+        if let (Some(fr), Some(m)) = (from.node(from_root), out.node_mut(to_root)) {
+            lerp_paints(&fr.fills, &mut m.fills, t);
+        }
+        let mut interp: HashMap<NodeId, Affine> = HashMap::new();
+        interp.insert(to_root, Affine::IDENTITY);
+        let mut faded: HashSet<NodeId> = HashSet::new();
+        for &id in &self.target_layers {
+            let Some(n) = to.node(id) else { continue };
+            let parent = n.parent.unwrap_or(to_root);
+            let p_interp = interp.get(&parent).copied().unwrap_or(Affine::IDENTITY);
+            match self.src_of.get(&id).and_then(|s| from.node(*s).map(|sn| (*s, sn))) {
+                Some((s, sn)) => {
+                    let rel_s = fw_inv * from.world_transform(s);
+                    let rel_d = tw_inv * to.world_transform(id);
+                    let (w, h) = (lerp(sn.width, n.width, t).max(0.0), lerp(sn.height, n.height, t).max(0.0));
+                    let xf = lerp_transform(rel_s, (sn.width, sn.height), rel_d, (n.width, n.height), (w, h), t);
+                    interp.insert(id, xf);
+                    if let Some(m) = out.node_mut(id) {
+                        m.width = w;
+                        m.height = h;
+                        m.transform = p_interp.inverse() * xf;
+                        m.opacity = lerp(f64::from(sn.opacity), f64::from(n.opacity), fade) as f32;
+                        for (r, (a, b)) in m.corners.radii.iter_mut().zip(sn.corners.radii.iter().zip(n.corners.radii.iter())) {
+                            *r = lerp(*a, *b, t).max(0.0);
+                        }
+                        lerp_paints(&sn.fills, &mut m.fills, t);
+                        lerp_paints(&sn.strokes, &mut m.strokes, t);
                     }
-                    lerp_paints(&sn.fills, &mut m.fills, t);
-                    lerp_paints(&sn.strokes, &mut m.strokes, t);
+                }
+                None => {
+                    interp.insert(id, p_interp * n.transform);
+                    if !faded.contains(&parent)
+                        && let Some(m) = out.node_mut(id)
+                    {
+                        m.opacity *= fade as f32;
+                    }
+                    faded.insert(id);
                 }
             }
-            None => {
-                interp.insert(id, p_interp * n.transform);
-                if !faded.contains(&parent)
-                    && let Some(m) = out.node_mut(id)
-                {
-                    m.opacity *= fade as f32;
-                }
-                faded.insert(id);
+        }
+        // Layers only in the source: copy the top-most ones in, fading out.
+        for &id in &self.fading_roots {
+            let Some(n) = from.node(id) else { continue };
+            let pf = n.parent.unwrap_or(from_root);
+            let matched_parent = self.dst_of.get(&pf).copied().filter(|p| out.node(*p).is_some_and(|pn| pn.kind.is_container()));
+            let (parent, local) = match matched_parent {
+                Some(p) if pf != from_root => (p, n.transform),
+                _ => (to_root, fw_inv * from.world_transform(id)),
+            };
+            let nodes: Vec<Node> = from.subtree(id).into_iter().filter_map(|i| from.node(i).cloned()).collect();
+            let mut map = BTreeMap::new();
+            for nn in &nodes {
+                map.insert(nn.id, out.alloc_id());
+            }
+            let index = from.index_in_parent(id);
+            if let Ok(new) = out.paste_nodes(&nodes, &map, id, parent, index)
+                && let Some(m) = out.node_mut(new)
+            {
+                m.transform = local;
+                m.opacity *= (1.0 - fade) as f32;
             }
         }
+        out
     }
-    // Layers only in the source: copy the top-most ones in, fading out.
-    let tops: Vec<NodeId> = from
-        .subtree(from_root)
-        .into_iter()
-        .skip(1)
-        .filter(|id| !dst_of.contains_key(id))
-        .filter(|id| from.node(*id).and_then(|n| n.parent).is_some_and(|p| p == from_root || dst_of.contains_key(&p)))
-        .collect();
-    for id in tops {
-        let Some(n) = from.node(id) else { continue };
-        let pf = n.parent.unwrap_or(from_root);
-        let matched_parent = dst_of.get(&pf).copied().filter(|p| out.node(*p).is_some_and(|pn| pn.kind.is_container()));
-        let (parent, local) = match matched_parent {
-            Some(p) if pf != from_root => (p, n.transform),
-            _ => (to_root, fw_inv * from.world_transform(id)),
-        };
-        let nodes: Vec<Node> = from.subtree(id).into_iter().filter_map(|i| from.node(i).cloned()).collect();
-        let mut map = BTreeMap::new();
-        for nn in &nodes {
-            map.insert(nn.id, out.alloc_id());
-        }
-        let index = from.index_in_parent(id);
-        if let Ok(new) = out.paste_nodes(&nodes, &map, id, parent, index)
-            && let Some(m) = out.node_mut(new)
-        {
-            m.transform = local;
-            m.opacity *= (1.0 - fade) as f32;
-        }
-    }
-    out
 }
 
 /// Where the outgoing and incoming frames are drawn at eased progress `t`.
@@ -251,4 +288,32 @@ pub fn overlay_rect(pos: OverlayPosition, base: Rect, size: Vec2, anchor: Option
         },
     };
     Rect::from_min_size(pos2(x, y), size)
+}
+
+
+#[cfg(test)]
+mod smart_plan_tests {
+    use super::*;
+
+    #[test]
+    fn smart_plan_reuses_matches_until_the_destination_changes() {
+        use lantern_fig_doc::NodeKind;
+
+        let mut doc = Document::new("Prototype");
+        let page = doc.first_page().unwrap();
+        let from = doc.create(page, NodeKind::Frame, "A", 0.0, 0.0, 100.0, 100.0).unwrap();
+        let to = doc.create(page, NodeKind::Frame, "B", 200.0, 0.0, 100.0, 100.0).unwrap();
+        let a = doc.create(from, NodeKind::Rectangle, "Match", 0.0, 0.0, 10.0, 10.0).unwrap();
+        let b = doc.create(to, NodeKind::Rectangle, "Match", 0.0, 0.0, 20.0, 20.0).unwrap();
+        let mut cache = SmartPlanCache::default();
+        assert_eq!(cache.for_frame(1, &doc, from, &doc, to).src_of.get(&b), Some(&a));
+
+        let mut renamed = doc.clone();
+        renamed.node_mut(b).unwrap().name = "Different".into();
+        // Without a new revision, the existing correspondence is used.
+        assert_eq!(cache.for_frame(1, &doc, from, &renamed, to).src_of.get(&b), Some(&a));
+        let next = cache.for_frame(2, &doc, from, &renamed, to);
+        assert!(!next.src_of.contains_key(&b));
+        assert_eq!(next.interpolate(&doc, from, &renamed, to, 0.5), smart_interpolate(&doc, from, &renamed, to, 0.5));
+    }
 }

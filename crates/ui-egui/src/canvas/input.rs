@@ -155,7 +155,15 @@ fn import_dropped(app: &mut FigApp, ctx: &egui::Context, hover_pos: Option<egui:
         else {
             continue;
         };
-        app.ui.pending_opens.push(crate::pending_open::PendingOpen { label: name, params, command, target: Some(target), read });
+        app.ui.pending_opens.push(crate::pending_open::PendingOpen {
+            label: name,
+            params,
+            command,
+            target: Some(target),
+            read,
+            #[cfg(not(target_arch = "wasm32"))]
+            roots: lantern_fig_engine::file_access::current(),
+        });
     }
 }
 

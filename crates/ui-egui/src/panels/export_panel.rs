@@ -480,6 +480,11 @@ pub(crate) fn export_layers(app: &mut FigApp, ids: &[NodeId], assets: bool) {
 /// Run `file.exportLayers` with `params` into a folder the user picks. No folders in the browser,
 /// and it lets a page start one download at a time: the files arrive together as one zip (#969).
 pub(crate) fn export_files(app: &mut FigApp, mut params: Value) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.ui.export_flight.is_some() {
+        app.toast(tr("An export is already running."));
+        return;
+    }
     let layout = params.get("layout").is_some();
     if app.services.downloads() {
         let name = format!("{}.zip", app.session.doc().map_or("Export", |d| d.name.as_str()));
@@ -493,10 +498,81 @@ pub(crate) fn export_files(app: &mut FigApp, mut params: Value) {
     }
     app.pick_folder(tr("Export"), move |app, dir| {
         params["dir"] = json!(dir.to_string_lossy());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(ctx) = app.ui_context.clone() {
+            return start_export(app, &ctx, params, layout);
+        }
         if let Some(r) = app.run("file.exportLayers", params) {
             exported_toast(app, &r, layout);
         }
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ExportFlight {
+    reply: std::sync::mpsc::Receiver<lantern_fig_engine::Result<Value>>,
+    progress: std::sync::Arc<std::sync::Mutex<(usize, usize)>>,
+    uid: u64,
+    revision: u64,
+    layout: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start_export(app: &mut FigApp, ctx: &egui::Context, params: Value, layout: bool) {
+    if app.ui.export_flight.is_some() {
+        return;
+    }
+    let Ok(ds) = app.session.ds() else { return };
+    let (uid, revision) = (ds.uid, ds.revision);
+    let batch = match lantern_fig_engine::cmd::file::BatchExport::prepare(&app.session, &params) {
+        Ok(batch) => batch,
+        Err(error) => return app.failed("file.exportLayers", &error),
+    };
+    let progress = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
+    let worker_progress = progress.clone();
+    let repaint = ctx.clone();
+    let viewport = ctx.viewport_id();
+    let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
+    let reply = crate::control_async::spawn_file_job("lantern-fig-export", ctx, roots, move || {
+        lantern_fig_engine::guard::run("file.exportLayers", || {
+            batch.write(&params, |done, total| {
+                *worker_progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (done, total);
+                repaint.request_repaint_of(viewport);
+            })
+        })
+    });
+    match reply {
+        Ok(reply) => {
+            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout });
+            ctx.request_repaint();
+        }
+        Err(error) => app.show_error(error.to_string()),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn export_progress(app: &mut FigApp, ctx: &egui::Context) {
+    use std::sync::mpsc::TryRecvError;
+    let Some(flight) = app.ui.export_flight.take() else { return };
+    match flight.reply.try_recv() {
+        Ok(Ok(result)) => {
+            if app.session.docs.iter().any(|d| d.uid == flight.uid && d.revision == flight.revision) {
+                exported_toast(app, &result, flight.layout);
+            }
+        }
+        Ok(Err(error)) => app.failed("file.exportLayers", &error),
+        Err(TryRecvError::Disconnected) => app.show_error("Export worker stopped".into()),
+        Err(TryRecvError::Empty) => {
+            let (done, total) = *flight.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            app.ui.export_flight = Some(flight);
+            crate::dialogs::window("", ctx).id(Id::unique("export_progress")).title_bar(false).movable(false).interactable(false).show(ctx, |ui| {
+                ui.label(tr("Export"));
+                if total > 0 {
+                    ui.add(egui::ProgressBar::new(done as f32 / total as f32).text(format!("{done} / {total}")));
+                }
+            });
+        }
+    }
 }
 
 /// What a `file.exportLayers` result `r` wrote. With a `layout`, the layers the engine's file

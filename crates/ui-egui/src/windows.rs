@@ -536,7 +536,7 @@ pub(crate) fn confirm_close(app: &mut FigApp, ctx: &Context) {
     // A Save as this question started: once its dialog is answered, closing goes on if the file
     // was saved; cancelled or failed, the window stays open.
     if let Some(uid) = app.ui.close_after_save_as {
-        if app.pending_dialog.is_some() {
+        if app.pending_dialog.is_some() || waiting_for_save(app) {
             return;
         }
         app.ui.close_after_save_as = None;
@@ -666,6 +666,9 @@ pub(crate) fn confirm_close_tab(app: &mut FigApp, ctx: &Context) {
             }
         }
         TabClose::Save(_) => {
+            if waiting_for_save(app) {
+                return;
+            }
             app.ui.close_tab = None;
             // Saving acts on the file shown.
             app.session.active = i;
@@ -682,6 +685,12 @@ pub(crate) fn confirm_close_tab(app: &mut FigApp, ctx: &Context) {
                 ctx.request_repaint();
                 return;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if crate::control_async::spawn_ui_save(app, None) {
+                app.ui.close_tab = Some(TabClose::AfterSaveAs(uid));
+                ctx.request_repaint();
+                return;
+            }
             if app.run("file.save", json!({})).is_some()
                 && let Some(i) = tab_of(app, uid)
             {
@@ -689,7 +698,7 @@ pub(crate) fn confirm_close_tab(app: &mut FigApp, ctx: &Context) {
             }
         }
         TabClose::AfterSaveAs(_) => {
-            if app.pending_dialog.is_some() {
+            if app.pending_dialog.is_some() || waiting_for_save(app) {
                 return;
             }
             app.ui.close_tab = None;
@@ -713,11 +722,22 @@ pub(crate) fn answer_close(app: &mut FigApp, ctx: &Context, answer: CloseAnswer)
     }
 }
 
+fn waiting_for_save(_app: &FigApp) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return _app.async_control.has_in_flight();
+    #[cfg(target_arch = "wasm32")]
+    false
+}
+
 /// Save each file of this window with unsaved changes, then close it. A file without a path (or
 /// one saved as .fig, which is never overwritten silently) asks where with Save as, and closing goes
 /// on when that dialog saved it ([`confirm_close`]). A save that fails shows why and keeps the
 /// window open.
 fn save_then_close(app: &mut FigApp, ctx: &Context) {
+    if waiting_for_save(app) {
+        app.ui.save_on_close = true;
+        return;
+    }
     let files: Vec<u64> = app.unsaved_files().map(|d| d.uid).collect();
     for uid in files {
         let Some(i) = app.session.docs.iter().position(|d| d.uid == uid) else { continue };
@@ -733,6 +753,12 @@ fn save_then_close(app: &mut FigApp, ctx: &Context) {
                 // No dialog could start: stay open.
                 app.ui.close_after_save_as = None;
             }
+            ctx.request_repaint();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::control_async::spawn_ui_save(app, None) {
+            app.ui.close_after_save_as = Some(uid);
             ctx.request_repaint();
             return;
         }

@@ -43,6 +43,15 @@ impl Ui {
         self.frame_raw(RawInput { events, ..Default::default() })
     }
 
+    pub(crate) fn settle_file_opens(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while crate::pending_open::pending_count(&self.app) != 0 {
+            assert!(std::time::Instant::now() < deadline, "pending file operations finished");
+            self.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
     /// One frame of `raw` input (files dropped on or hovered over the window, say), on the test
     /// screen and clock.
     pub(crate) fn frame_raw(&mut self, raw: RawInput) -> egui::FullOutput {

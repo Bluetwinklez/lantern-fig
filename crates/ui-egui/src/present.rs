@@ -116,6 +116,7 @@ struct FrameTex {
 struct Anim {
     from_doc: Document,
     from_frame: NodeId,
+    smart_plan: transition::SmartPlanCache,
     from_tex: Option<FrameTex>,
     transition: Transition,
     start: f64,

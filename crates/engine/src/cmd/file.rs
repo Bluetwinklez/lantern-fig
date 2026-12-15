@@ -32,6 +32,8 @@ pub use export::{
     ExportJob, backdrop_layers, copy_png, drawn_layers, export_area, export_bytes, export_bytes_with, export_ids, export_jobs, export_scale,
     exportable_layers, fig_bytes, frames_pdf, jobs_for, penpot_bytes, safe_file_name,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use export::BatchExport;
 use export::{export, export_frames_pdf, export_layers, pdf_bytes};
 use export_html::export_prototype_html;
 use load::font_report;
@@ -40,7 +42,9 @@ pub use load::{MAX_DOCUMENT_FILE, load, load_bytes, load_path};
 pub(crate) use load::{installed_family, load_fig, sketch_line};
 pub(crate) use load::{load_fig_pasted, read_capped, recovered, recovered_from, variables_param, write};
 pub use open::MAX_RECENT;
-pub use open::RefreshFailure;
+#[cfg(not(target_arch = "wasm32"))]
+pub use open::{ImportDestination, ImportedEdit};
+pub use open::{PreparedOpen, RefreshFailure};
 #[cfg(test)]
 use open::append_pages;
 pub(crate) use open::open;

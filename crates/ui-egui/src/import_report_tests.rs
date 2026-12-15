@@ -179,10 +179,10 @@ fn a_dropped_file_shows_its_report_once_it_opens() {
         command: "file.open",
         target: None,
         read: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        roots: None,
     });
-    for _ in 0..6 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     std::fs::remove_file(&path).unwrap();
     let report = u.app.ui.import_report.as_ref().expect("the dropped file's report");
     assert_eq!(report.uid, u.app.session.ds().unwrap().uid);
@@ -265,9 +265,7 @@ fn a_partial_import_survives_cancelling_or_failing_the_higher_limits_retry() {
     let queued = u.app.ui.pending_opens.first().expect("keyboard confirms the retry");
     assert_eq!(queued.command, "file.open");
     assert_eq!(queued.params["higherFigLimits"], true);
-    for _ in 0..5 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     assert!(u.app.ui.pending_opens.is_empty());
     assert!(u.app.ui.fig_import_retries.is_empty());
     assert!(u.app.ui.last_error.is_some());

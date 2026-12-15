@@ -547,7 +547,7 @@ pub use services::{
 };
 use services::{DialogDone, PickFuture, Picked, RepaintWaker};
 pub use state::{
-    AutoSaveEncoding, CANVAS_MIN, LEFT_PANEL, LeftTab, MobilePanel, NARROW_WIDTH, PANEL_DEFAULT, RIGHT_PANEL, RightTab, TitleBar, fit_panels,
+    CANVAS_MIN, LEFT_PANEL, LeftTab, MobilePanel, NARROW_WIDTH, PANEL_DEFAULT, RIGHT_PANEL, RightTab, TitleBar, fit_panels,
 };
 
 /// A native dialog in flight. The app keeps working while it is open, so its result goes to the
@@ -728,6 +728,10 @@ pub struct UiState {
     /// ([`pending_open::pending_opens`]), and the frames it has been drawn.
     pub pending_opens: Vec<pending_open::PendingOpen>,
     pub pending_open_frames: u8,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) pending_file_job: Option<pending_open::FileJob>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) export_flight: Option<export_panel::ExportFlight>,
     /// The latest successful file import's summary and compatibility notes.
     pub import_report: Option<import_report::Report>,
     pub(crate) fig_import_retries: std::collections::VecDeque<import_report::FigRetry>,
@@ -823,9 +827,8 @@ pub struct UiState {
     pub next_autosave: f64,
     /// With auto-save on: when (monotonic [`FrameClock`], seconds) files with unsaved changes are next saved, and
     /// the revisions of those files it waits on (a change restarts the wait).
-    pub auto_save_at: Option<(f64, u64)>,
-    /// Files being encoded for auto-save on threads of their own (tab `uid`).
-    pub auto_saving: Vec<(u64, AutoSaveEncoding)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub auto_save_at: Option<(f64, Vec<(u64, u64)>)>,
     /// The Assets panel shows the libraries view (publish this file, enabled libraries).
     pub libraries: bool,
     /// Keyboard navigation: the region with the keyboard, keyboard mode (F6, Tab).
@@ -941,6 +944,10 @@ impl Default for UiState {
             last_error: None,
             pending_opens: Vec::new(),
             pending_open_frames: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_file_job: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            export_flight: None,
             import_report: None,
             fig_import_retries: Default::default(),
             font_checks: Vec::new(),
@@ -989,8 +996,8 @@ impl Default for UiState {
             after_field: None,
             held: egui::Modifiers::NONE,
             next_autosave: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
             auto_save_at: None,
-            auto_saving: Vec::new(),
             libraries: false,
             nav: a11y::Nav::default(),
             plugins_window: false,

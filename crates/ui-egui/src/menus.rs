@@ -369,9 +369,10 @@ fn recent_menu(app: &mut FigApp, ui: &mut Ui, prefix: &str, key: &str, label: &s
         picked
     });
     let Some(params) = picked else { return false };
-    // Through the user path, so an import report shows; `file.openRecent` also drops a file that is gone.
-    if app.run_user("file.openRecent", params).is_some_and(|r| r.get("index").is_some()) {
-        app.ui.home = false;
+    if params.get("path").is_some() {
+        crate::pending_open::queue_file(app, "file.openRecent", params);
+    } else {
+        app.run_user("file.openRecent", params);
     }
     true
 }

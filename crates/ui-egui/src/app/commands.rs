@@ -76,7 +76,12 @@ impl FigApp {
     /// [`run`](Self::run) for something the user did (a dialog, a drop, a paste, a recent file):
     /// a file it imports shows its import report. Programmatic calls use `run` and never open one.
     pub fn run_user(&mut self, id: &str, params: Value) -> Option<Value> {
-        match self.run_command(id, &params) {
+        let result = self.run_command(id, &params);
+        self.finish_user_file_command(id, params, result)
+    }
+
+    pub(crate) fn finish_user_file_command(&mut self, id: &str, params: Value, result: lantern_fig_engine::Result<Value>) -> Option<Value> {
+        match result {
             Ok(result) => {
                 import_report::capture(self, id, &params, &result);
                 missing_fonts::check_later(self, id, Some(&result));
@@ -398,6 +403,7 @@ impl FigApp {
         self.session.apply_view_prefs();
         let now = self.clock.now();
         self.autosave_tick(ctx, now);
+        #[cfg(not(target_arch = "wasm32"))]
         self.auto_save_tick(ctx, now);
         updates_ui::tick(self, ctx);
         crate::assets_panel::refresh_libraries(self, ctx);

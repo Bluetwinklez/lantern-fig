@@ -71,60 +71,128 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     if string(p, "path").is_none()
         && let Some(d) = string(p, "data")
     {
-        return open_data(s, &d, p, variables.as_ref());
+        return prepare_open_data(&d, p, variables.as_ref())?.install(s);
     }
     let path = req_string("file.open", p, "path")?;
     crate::file_access::allow(&path, crate::file_access::Access::Read)?;
-    // Already open (also through a path alias): switch to it, and say when the file changed on
-    // disk since this tab read or saved it (`stale`), or read it again (`reload`).
-    if let Some(i) = s.docs.iter().position(|d| d.path.as_deref().is_some_and(|p| crate::file_access::same_file(p, &path))) {
-        s.active = i;
-        remember(s, &path);
-        let stale = s.ds()?.on_disk.as_ref().is_some_and(|read| crate::library::stat(&path).ok().as_ref() != Some(read));
-        if !boolean(p, "reload").unwrap_or(false) {
-            return Ok(if stale { json!({"index": i, "stale": true}) } else { json!({"index": i}) });
-        }
-        if s.ds()?.is_dirty() {
-            return Err(EngineError::Disabled(
-                "file.open".into(),
-                "the open copy has unsaved changes: save them, or Revert to saved to drop them".into(),
-            ));
-        }
-        if s.live().doc_uid.is_some() {
-            return Err(EngineError::Disabled("file.open".into(), "leave the live session before reading the file again".into()));
-        }
-        revert(s)?;
-        return Ok(json!({"index": i, "reloaded": true}));
+    if let Some(result) = open_existing(s, &path, boolean(p, "reload").unwrap_or(false)) {
+        return result;
     }
+    prepare_open_path(path, variables.as_ref(), boolean(p, "higherFigLimits").unwrap_or(false))?.install(s)
+}
+
+fn open_existing(s: &mut Session, path: &str, reload: bool) -> Option<Result<Value>> {
+    let i = s.docs.iter().position(|d| d.path.as_deref().is_some_and(|p| crate::file_access::same_file(p, path)))?;
+    Some(switch_to_existing(s, path, i, reload))
+}
+
+fn switch_to_existing(s: &mut Session, path: &str, i: usize, reload: bool) -> Result<Value> {
+    s.active = i;
+    remember(s, path);
+    let stale = s.ds()?.on_disk.as_ref().is_some_and(|read| crate::library::stat(path).ok().as_ref() != Some(read));
+    if !reload {
+        return Ok(if stale { json!({"index": i, "stale": true}) } else { json!({"index": i}) });
+    }
+    if s.ds()?.is_dirty() {
+        return Err(EngineError::Disabled(
+            "file.open".into(),
+            "the open copy has unsaved changes: save them, or Revert to saved to drop them".into(),
+        ));
+    }
+    if s.live().doc_uid.is_some() {
+        return Err(EngineError::Disabled("file.open".into(), "leave the live session before reading the file again".into()));
+    }
+    revert(s)?;
+    Ok(json!({"index": i, "reloaded": true}))
+}
+
+/// A file opened and settled independently of the editor session.
+pub struct PreparedOpen {
+    doc: DocState,
+    path: Option<String>,
+    message: Option<String>,
+    result: Value,
+}
+
+impl PreparedOpen {
+    /// Read and decode a fresh file. Reloading an existing tab uses the synchronous command.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read(p: &Value) -> Result<Self> {
+        crate::cmd::refuse_unknown_params("file.open", p)?;
+        let variables = variables_param("file.open", p, false)?;
+        if string(p, "path").is_none()
+            && let Some(data) = p.get("data").and_then(Value::as_str)
+        {
+            return prepare_open_data(data, p, variables.as_ref());
+        }
+        let path = req_string("file.open", p, "path")?;
+        prepare_open_path(path, variables.as_ref(), boolean(p, "higherFigLimits").unwrap_or(false))
+    }
+
+    /// Install a worker result through the normal open command bookkeeping. A tab opened for
+    /// the same path in the meantime wins, including when it has unsaved work.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn apply(mut self, s: &mut Session, command: &str, p: &Value) -> Result<Value> {
+        s.execute_with(command, p, move |s, _, _| {
+            if let Some(path) = self.path.as_deref() {
+                crate::file_access::allow(path, crate::file_access::Access::Read)?;
+                if let Some(result) = open_existing(s, path, false) {
+                    return result;
+                }
+            }
+            // Window adoption observes the order in which tabs enter the live session.
+            self.doc.assign_new_uid();
+            self.install(s)
+        })
+    }
+
+    fn install(self, s: &mut Session) -> Result<Value> {
+        if let Some(path) = self.path {
+            remember(s, &path);
+        }
+        if self.message.is_some() {
+            s.message = self.message;
+        }
+        let restore_view = self.doc.path.is_some();
+        s.docs.push(self.doc);
+        s.active = s.docs.len() - 1;
+        if restore_view {
+            s.restore_view();
+        }
+        let mut out = self.result;
+        out["index"] = json!(s.active);
+        Ok(out)
+    }
+}
+
+fn prepare_open_path(path: String, variables: Option<&Value>, higher: bool) -> Result<PreparedOpen> {
     // Stamped before reading: a change made during the read makes the next save refuse.
+    crate::file_access::allow(&path, crate::file_access::Access::Read)?;
     let on_disk = crate::library::stat(&path).ok();
-    let (loaded, rest, retryable) = load_path_with_budget(&path, variables.as_ref(), boolean(p, "higherFigLimits").unwrap_or(false))?;
-    remember(s, &path);
+    let (loaded, rest, retryable) = load_path_with_budget(&path, variables, higher)?;
     let native = !rest && matches!(ext(&path).as_str(), "figcraft" | "json");
     let warnings = rest || matches!(ext(&path).as_str(), "svg" | "penpot");
-    // A native file that lost something (a damaged image, say): the app says so, not only the result.
-    if (native || warnings) && !loaded.issues.is_empty() {
-        s.message = Some(match loaded.issues.as_slice() {
-            [one] => format!("{}: {one}", file_stem(&path)),
-            more => format!("{}: {} problems were repaired or left out while opening it, e.g. {}", file_stem(&path), more.len(), more[0]),
-        });
-    }
-    let summary = import_summary(&loaded.doc);
+    let message = ((native || warnings) && !loaded.issues.is_empty()).then(|| match loaded.issues.as_slice() {
+        [one] => format!("{}: {one}", file_stem(&path)),
+        more => format!("{}: {} problems were repaired or left out while opening it, e.g. {}", file_stem(&path), more.len(), more[0]),
+    });
+    let result = open_result(&loaded, warnings, retryable);
     let images_left_out = if native { loaded.images_past_budget } else { 0 };
-    let mut ds = DocState::new(loaded.doc, native.then(|| path.clone()))
+    let mut doc = DocState::new(loaded.doc, native.then(|| path.clone()))
         .with_versions(loaded.versions)
         .with_branches(loaded.branches)
         .with_images_left_in_file(&path, images_left_out);
-    ds.on_disk = on_disk.filter(|_| native);
-    s.docs.push(ds);
-    s.active = s.docs.len() - 1;
-    s.restore_view();
-    let mut out = json!({"index": s.active, "summary": summary});
+    doc.on_disk = on_disk.filter(|_| native);
+    Ok(PreparedOpen { doc, path: Some(path), message, result })
+}
+
+fn open_result(loaded: &lantern_fig_format::Loaded, warnings: bool, retryable: bool) -> Value {
+    let mut out = json!({"summary": import_summary(&loaded.doc)});
     out[if warnings { "warnings" } else { "repairs" }] = json!(loaded.issues);
     if retryable {
         out["retryWithHigherFigLimits"] = json!(true);
     }
-    Ok(out)
+    out
 }
 
 /// An external replacement that could not be loaded. A new stamp or a successful refresh clears
@@ -274,24 +342,101 @@ pub(super) fn revert(s: &mut Session) -> Result<()> {
     Ok(())
 }
 
-/// [`open`] for a file given as base64 `data` (a file dropped without a path on disk): `name` tells
-/// the format. It opens as a new document with no path, so the first save asks where to put it.
-fn open_data(s: &mut Session, data: &str, p: &Value, variables: Option<&Value>) -> Result<Value> {
+/// Prepare a file supplied as base64. It opens as a new unsaved document.
+fn prepare_open_data(data: &str, p: &Value, variables: Option<&Value>) -> Result<PreparedOpen> {
     let name = req_string("file.open", p, "name")?;
     let data = data.split_once(',').map_or(data, |(_, b)| b);
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| bad("file.open", e.to_string()))?;
     let (loaded, rest, retryable) =
         load_with(&bytes, &name, variables, &lantern_fig_format::rest::no_images, boolean(p, "higherFigLimits").unwrap_or(false))?;
     let warnings = rest || matches!(ext(&name).as_str(), "svg" | "penpot");
-    let summary = import_summary(&loaded.doc);
-    s.docs.push(DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches));
-    s.active = s.docs.len() - 1;
-    let mut out = json!({"index": s.active, "summary": summary});
-    out[if warnings { "warnings" } else { "repairs" }] = json!(loaded.issues);
-    if retryable {
-        out["retryWithHigherFigLimits"] = json!(true);
+    let result = open_result(&loaded, warnings, retryable);
+    let doc = DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches);
+    Ok(PreparedOpen { doc, path: None, message: None, result })
+}
+
+/// The document state an editor import was admitted against. Only the fields import reads are
+/// copied, so its worker has no access to the live session, undo stack or network.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub struct ImportDestination {
+    uid: u64,
+    revision: u64,
+    doc: Arc<Document>,
+    page: NodeId,
+    center: (f64, f64),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ImportDestination {
+    pub fn new(ds: &DocState, page: NodeId) -> Self {
+        Self { uid: ds.uid, revision: ds.revision, doc: ds.doc.clone(), page, center: (ds.view.cx, ds.view.cy) }
     }
-    Ok(out)
+
+    pub fn current(&self, ds: &DocState) -> bool {
+        ds.uid == self.uid && ds.revision == self.revision && Arc::ptr_eq(&ds.doc, &self.doc)
+    }
+
+    pub fn prepare(self, params: &Value) -> Result<ImportedEdit> {
+        crate::cmd::refuse_unknown_params("file.import", params)?;
+        let mut work = Session::empty();
+        let mut tab = DocState::new(Document::new(""), None);
+        tab.doc = self.doc.clone();
+        tab.page = self.page;
+        (tab.view.cx, tab.view.cy) = self.center;
+        let revision = tab.revision;
+        work.docs.push(tab);
+        let result = import(&mut work, params)?;
+        let tab = work.docs.remove(0);
+        let changed_selection = tab.revision != revision;
+        let selection = id(&result, "id").map(|_| (tab.selection, changed_selection));
+        let doc = tab.doc;
+        let mut normalized = doc.clone();
+        if !Arc::ptr_eq(&doc, &self.doc) {
+            crate::normalize(Arc::make_mut(&mut normalized), &self.doc);
+        }
+        Ok(ImportedEdit { base: self, doc, normalized, result, message: work.message, selection })
+    }
+}
+
+/// A staged import. The normal command transaction checks the imported edit, then installs the
+/// normalized document before recording one undo step.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct ImportedEdit {
+    base: ImportDestination,
+    doc: Arc<Document>,
+    normalized: Arc<Document>,
+    result: Value,
+    message: Option<String>,
+    selection: Option<(Vec<NodeId>, bool)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ImportedEdit {
+    pub fn apply(self, s: &mut Session, params: &Value) -> Result<Value> {
+        let Self { base, doc, normalized, result, message, selection } = self;
+        let stale = || EngineError::Disabled("file.import".into(), "the destination document changed".into());
+        if !base.current(s.ds()?) || s.page()? != base.page {
+            return Err(stale());
+        }
+        s.execute_staged_import(params, normalized, move |s| {
+            if !base.current(s.ds()?) || s.page()? != base.page {
+                return Err(stale());
+            }
+            s.ds_mut()?.doc = doc;
+            if let Some((selection, used_set_selection)) = selection {
+                if used_set_selection {
+                    s.set_selection(selection);
+                } else {
+                    s.ds_mut()?.selection = selection;
+                }
+            }
+            if let Some(message) = message {
+                s.message = Some(message);
+            }
+            Ok(result)
+        })
+    }
 }
 
 pub(super) fn import(s: &mut Session, p: &Value) -> Result<Value> {
@@ -445,4 +590,47 @@ pub(super) fn append_pages(doc: &mut Document, other: &Document) -> Result<Vec<N
     }
     crate::library::merge_store(doc, other, &map)?;
     Ok(new_pages)
+}
+
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod staged_import_tests {
+    use super::*;
+
+    #[test]
+    fn staged_import_matches_the_command_and_has_one_undo_step() {
+        let params = svg_params();
+        let mut staged = Session::new();
+        let mut direct = Session::new();
+        let before = staged.ds().unwrap().doc.clone();
+        let target = ImportDestination::new(staged.ds().unwrap(), staged.page().unwrap());
+        let edit = target.prepare(&params).unwrap();
+        assert!(Arc::ptr_eq(&before, &staged.ds().unwrap().doc));
+
+        assert_eq!(edit.apply(&mut staged, &params).unwrap(), direct.execute("file.import", &params).unwrap());
+        assert_eq!(staged.doc().unwrap(), direct.doc().unwrap());
+        assert_eq!(staged.selection(), direct.selection());
+        assert_eq!(staged.undo_depth().0, 1);
+        staged.undo().unwrap();
+        assert_eq!(staged.doc().unwrap(), before.as_ref());
+    }
+
+    #[test]
+    fn staged_import_is_dropped_after_the_destination_is_edited() {
+        let params = svg_params();
+        let mut session = Session::new();
+        let target = ImportDestination::new(session.ds().unwrap(), session.page().unwrap());
+        let edit = target.prepare(&params).unwrap();
+        session.execute("shape.rectangle", &json!({"width": 20, "height": 20})).unwrap();
+        let after_edit = session.ds().unwrap().doc.clone();
+
+        assert!(edit.apply(&mut session, &params).is_err());
+        assert!(Arc::ptr_eq(&after_edit, &session.ds().unwrap().doc));
+        assert_eq!(session.undo_depth().0, 1);
+    }
+
+    fn svg_params() -> Value {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10"/></svg>"#;
+        json!({"name": "Import.svg", "data": base64::engine::general_purpose::STANDARD.encode(svg), "x": 0, "y": 0})
+    }
 }

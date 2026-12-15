@@ -236,6 +236,9 @@ fn save_to(s: &mut Session, path: Option<String>, overwrite: bool) -> Result<Val
         return Ok(with_font_warning(&ds.doc, out));
     };
     check_destination(s, i, &path, overwrite)?;
+    if let Some(uid) = s.docs.get(i).map(|ds| ds.uid) {
+        cancel_saves(s, uid);
+    }
     save_native(s, i, path, overwrite)
 }
 
@@ -304,7 +307,7 @@ pub struct PreparedNativeSave {
 #[cfg(not(target_arch = "wasm32"))]
 pub struct CompletedNativeSave {
     prepared: PreparedNativeSave,
-    bytes: usize,
+    result: Value,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -322,10 +325,35 @@ impl PreparedNativeSave {
         };
         let overwrite = p.get("overwrite").and_then(Value::as_bool) == Some(true);
         check_destination(s, i, &path, overwrite)?;
+        Self::prepare_tab(s, i, path, overwrite).map(Some)
+    }
+
+    /// Prepare the current tab's native Save As, after the dialog chose its extension.
+    pub fn prepare_as(s: &mut Session, path: &str) -> Result<Option<Self>> {
+        crate::branches::sync(s);
+        let i = crate::branches::file_tab(s);
+        if ext(path) == "fig" || s.docs.get(i).is_some_and(|d| d.preview.is_some() || d.text_preview.is_some()) {
+            return Ok(None);
+        }
+        check_destination(s, i, path, false)?;
+        Self::prepare_tab(s, i, path.to_owned(), false).map(Some)
+    }
+
+    /// Use the same streamed atomic save and cancellation gate for automatic and explicit writes.
+    pub fn prepare_auto(s: &mut Session, uid: u64) -> Result<Option<Self>> {
+        let Some(i) = s.docs.iter().position(|d| d.uid == uid && d.path.is_some()) else { return Ok(None) };
+        let ds = &s.docs[i];
+        let path = ds.path.clone().ok_or(EngineError::NoDocument)?;
+        refuse_dropping_images(ds, &path)?;
+        refuse_overwriting_changes(ds.on_disk.as_ref(), &path)?;
+        Self::prepare_tab(s, i, path, false).map(Some)
+    }
+
+    fn prepare_tab(s: &mut Session, i: usize, path: String, overwrite: bool) -> Result<Self> {
         let prepared = Self::of(s.docs.get_mut(i).ok_or(EngineError::NoDocument)?, path, overwrite)?;
         s.save_gates.retain(|(_, gate)| gate.strong_count() > 0);
         s.save_gates.push((prepared.snapshot.uid, Arc::downgrade(&prepared.gate)));
-        Ok(Some(prepared))
+        Ok(prepared)
     }
 
     /// The snapshot of `ds` saved to `path` (whose checks passed), with the images it needs from
@@ -363,7 +391,9 @@ impl PreparedNativeSave {
                 Ok(open)
             },
         )?;
-        Ok(CompletedNativeSave { prepared: self, bytes: usize::try_from(written).unwrap_or(usize::MAX) })
+        let bytes = usize::try_from(written).unwrap_or(usize::MAX);
+        let result = with_font_warning(&self.snapshot.doc, json!({"path": self.path, "bytes": bytes}));
+        Ok(CompletedNativeSave { prepared: self, result })
     }
 }
 
@@ -372,7 +402,16 @@ impl CompletedNativeSave {
     /// The tab is saved as of the snapshot; edits made while the file was written stay unsaved.
     /// Nothing changes when the tab was closed, saved, reverted or given another path since.
     pub fn commit(self, s: &mut Session) -> Value {
-        let Self { prepared: PreparedNativeSave { mut snapshot, path, before, .. }, bytes } = self;
+        self.commit_with(s, true)
+    }
+
+    /// Automatic saves leave the recent-file order and the tab name alone.
+    pub fn commit_auto(self, s: &mut Session) -> Value {
+        self.commit_with(s, false)
+    }
+
+    fn commit_with(self, s: &mut Session, remember_path: bool) -> Value {
+        let Self { prepared: PreparedNativeSave { mut snapshot, path, before, .. }, result } = self;
         if let Some(ds) = snapshot.tab(s) {
             if snapshot.path.as_deref() != Some(path.as_str()) {
                 if Arc::ptr_eq(&ds.doc, &before) {
@@ -386,10 +425,11 @@ impl CompletedNativeSave {
             }
             ds.note_on_disk();
         }
-        let out = with_font_warning(&snapshot.doc, json!({"path": path, "bytes": bytes}));
         snapshot.saved_as_of(s);
-        remember(s, &path);
-        out
+        if remember_path {
+            remember(s, &path);
+        }
+        result
     }
 }
 

@@ -1,8 +1,10 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use super::{
-    AUTO_SAVE_RETRY_SECS, AUTO_SAVE_SECS, AUTOSAVE_SECS, Arc, DialogFuture, FigApp, OsStr, Path, PathBuf, PendingDialog, PickFuture, Picked, Poll,
+    AUTOSAVE_SECS, Arc, DialogFuture, FigApp, OsStr, Path, PathBuf, PendingDialog, PickFuture, Picked, Poll,
     RepaintWaker, Services, TaskContext, Value, Waker, dialogs, i18n, json, repaint_in, windows,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use super::{AUTO_SAVE_RETRY_SECS, AUTO_SAVE_SECS};
 use crate::Delivery;
 use lantern_fig_engine::cmd::file::FileSnapshot;
 
@@ -35,10 +37,18 @@ impl FigApp {
                 app.toast(i18n::tr("Use the .figcraft or .fig extension."));
                 return;
             }
-            if let Some(r) = app.run("file.saveAs", json!({"path": p.to_string_lossy()})) {
-                dialogs::file_saved(app, &r);
-            }
+            app.save_to_picked_path(p.to_string_lossy().into_owned());
         });
+    }
+
+    pub(crate) fn save_to_picked_path(&mut self, path: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::control_async::spawn_ui_save(self, Some(&path)) {
+            return;
+        }
+        if let Some(r) = self.run("file.saveAs", json!({"path": path})) {
+            dialogs::file_saved(self, &r);
+        }
     }
 
     /// Save by handing the file over as a download. `keep`: the name a Save of a host-opened
@@ -93,7 +103,7 @@ impl FigApp {
     /// freeze the window (Save in the menu and its shortcut).
     pub fn save_in_background(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::control_async::spawn_ui_save(self) {
+        if crate::control_async::spawn_ui_save(self, None) {
             return;
         }
         self.save();
@@ -135,6 +145,9 @@ impl FigApp {
     pub fn open_dialog(&mut self) {
         // Opening needs no file in front: it goes ahead even if that file closed meanwhile.
         self.pick_file(i18n::tr("Open"), &super::open_extensions(), false, |app, file| {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::pending_open::queue_file(app, "file.open", file);
+            #[cfg(target_arch = "wasm32")]
             if app.run_user("file.open", file).is_some() {
                 app.ui.home = false;
             }
@@ -152,6 +165,9 @@ impl FigApp {
             exts.iter().chain(lantern_fig_format::raw::openable_extensions()).chain(&lantern_fig_format::video::EXTENSIONS).copied().collect();
         let title = if place { i18n::tr("Place image") } else { i18n::tr("Import") };
         self.pick_file(title, &exts, true, |app, file| {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::pending_open::queue_file(app, "file.import", file);
+            #[cfg(target_arch = "wasm32")]
             app.run_user("file.import", file);
         });
     }
@@ -301,92 +317,66 @@ impl FigApp {
         repaint_in(ctx, AUTOSAVE_SECS);
     }
 
-    /// With auto-save on, files that have a path are saved [`AUTO_SAVE_SECS`] after they last
-    /// changed (not during a gesture, a live preview or while a version is shown). The file is
-    /// encoded on a thread of its own, so a big one doesn't hold up the window, and written here.
+    /// With auto-save on, debounce edits and save due revisions serially through the Save worker.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn auto_save_tick(&mut self, ctx: &egui::Context, now: f64) {
-        let mut failed = self.auto_save_done();
-        // The browser has no files to save to.
-        let on = !cfg!(target_arch = "wasm32") && self.session.prefs.auto_save;
-        let saving = &self.ui.auto_saving;
+        if !self.session.prefs.auto_save {
+            self.ui.auto_save_at = None;
+            self.async_control.auto_batch.clear();
+            self.async_control.auto_error = false;
+            return;
+        }
         let due = |d: &&lantern_fig_engine::DocState| {
             d.path.as_deref().is_some_and(|p| d.images_lost_saving_to(p).is_none())
                 && d.branch_of.is_none()
                 && d.preview.is_none()
                 && d.is_dirty()
-                && !saving.iter().any(|(uid, _)| *uid == d.uid)
         };
-        let changes = if on { self.session.docs.iter().filter(due).map(|d| d.revision).reduce(u64::wrapping_add) } else { None };
-        match changes {
-            None => self.ui.auto_save_at = None,
-            Some(changes) => {
-                let at = match self.ui.auto_save_at {
-                    Some((at, c)) if c == changes && failed.is_none() => at,
-                    _ => now + if failed.is_some() { AUTO_SAVE_RETRY_SECS } else { AUTO_SAVE_SECS },
-                };
-                self.ui.auto_save_at = Some((at, changes));
-                if now < at || self.session.docs.iter().any(|d| d.interaction.is_some() || d.text_preview.is_some()) {
-                    // Due but busy: look again in a second.
-                    repaint_in(ctx, if now < at { at - now } else { 1.0 });
-                } else {
-                    self.ui.auto_save_at = None;
-                    let files: Vec<_> =
-                        self.session.docs.iter().filter(due).map(|d| (d.uid, lantern_fig_engine::cmd::file::FileSnapshot::of(d))).collect();
-                    for (uid, file) in files {
-                        let encode = move || {
-                            let bytes = file.encode();
-                            (file, bytes)
-                        };
-                        match std::thread::Builder::new().name("lantern-fig-save".into()).stack_size(lantern_fig_render::RENDER_STACK).spawn(encode) {
-                            Ok(h) => self.ui.auto_saving.push((uid, h)),
-                            Err(e) => {
-                                failed.get_or_insert(e.to_string());
-                                self.ui.auto_save_at = Some((now + AUTO_SAVE_RETRY_SECS, changes));
-                            }
-                        }
-                    }
-                }
+        if self.async_control.has_in_flight() {
+            return;
+        }
+        if self.async_control.auto_batch.is_empty() {
+            let changes: Vec<_> = self.session.docs.iter().filter(due).map(|d| (d.uid, d.revision)).collect();
+            if changes.is_empty() {
+                self.ui.auto_save_at = None;
+                return;
             }
-        }
-        if !self.ui.auto_saving.is_empty() {
-            // Look again shortly for the files being encoded.
-            repaint_in(ctx, 0.1);
-        }
-        if let Some(e) = failed {
-            self.toast(i18n::trf("Couldn't save automatically: {error}", &[("error", &e)]));
-        }
-    }
-
-    /// Write the files whose auto-save encoding finished; the first error, if one failed.
-    fn auto_save_done(&mut self) -> Option<String> {
-        if self.ui.auto_saving.is_empty() {
-            return None;
-        }
-        let mut failed = None;
-        // A written file whose font record may be incomplete says so, as a Save does (#1025).
-        let mut incomplete = None;
-        let done: Vec<_> = self.ui.auto_saving.extract_if(.., |(_, h)| h.is_finished()).collect();
-        for (_, h) in done {
-            let saved = match h.join() {
-                Ok((snapshot, Ok(bytes))) => {
-                    let result = snapshot.with_font_warning(json!({}));
-                    let saved = snapshot.save(&mut self.session, &bytes).map_err(|e| e.to_string());
-                    if saved == Ok(true) && result.get("warnings").is_some() {
-                        incomplete = Some(result);
-                    }
-                    saved.map(|_| ())
-                }
-                Ok((_, Err(e))) => Err(e.to_string()),
-                Err(_) => Err("the file couldn't be encoded".to_string()),
+            let retry = std::mem::take(&mut self.async_control.auto_error);
+            let at = match &self.ui.auto_save_at {
+                Some((at, was)) if *was == changes && !retry => *at,
+                _ => now + if retry { AUTO_SAVE_RETRY_SECS } else { AUTO_SAVE_SECS },
             };
-            if let Err(e) = saved {
-                failed.get_or_insert(e);
+            if now < at {
+                self.ui.auto_save_at = Some((at, changes));
+                repaint_in(ctx, at - now);
+                return;
+            }
+            self.ui.auto_save_at = None;
+            self.async_control.auto_batch.extend(changes);
+        }
+        if self.session.docs.iter().any(|d| d.interaction.is_some() || d.text_preview.is_some()) {
+            repaint_in(ctx, 1.0);
+            return;
+        }
+        while let Some((uid, revision)) = self.async_control.auto_batch.pop_front() {
+            if !self.session.docs.iter().filter(due).any(|d| d.uid == uid && d.revision == revision) {
+                continue;
+            }
+            match crate::control_async::spawn_auto_save(self, uid) {
+                Ok(()) if self.async_control.has_in_flight() => {
+                    repaint_in(ctx, 0.05);
+                    return;
+                }
+                Ok(()) => {}
+                Err(error) => {
+                    self.async_control.auto_error = true;
+                    self.toast(i18n::trf("Couldn't save automatically: {error}", &[("error", &error)]));
+                }
             }
         }
-        if let Some(result) = incomplete {
-            self.toast_saved(&result);
-        }
-        failed
+        // A tab changed or a save failed after the batch was queued. Schedule its next attempt
+        // on the next tick, with the new revisions and the appropriate delay.
+        ctx.request_repaint();
     }
 }
 

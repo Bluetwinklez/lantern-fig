@@ -108,6 +108,7 @@ struct App {
     nightly_notice_pending: bool,
     /// When (app clock) the screens are looked up next.
     monitors_at: f64,
+    scan_fonts_after_first_frame: bool,
 }
 
 /// How often the screens are looked up, in frames drawn anyway (seconds).
@@ -212,6 +213,13 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         lantern_fig_ui_egui::framework::before_ui(&ctx, &*frame);
         services::parented(frame, || with_app(|fig| lantern_fig_ui_egui::windows::guard(fig, &ctx, |fig| fig.ui(ui))));
+        if std::mem::take(&mut self.scan_fonts_after_first_frame) {
+            let repaint = ctx.clone();
+            std::thread::spawn(move || {
+                lantern_fig_text::scan_system_fonts();
+                repaint.request_repaint_of(egui::ViewportId::ROOT);
+            });
+        }
         // This frame drew the queued interrupted-session notice: the interruption is now reported.
         if self.nightly_notice_pending {
             self.nightly_notice_pending = false;
@@ -419,8 +427,6 @@ fn main() -> eframe::Result {
     // The control channel is the stable app's (agents, automation): a Nightly never opens one,
     // and never inherits the environment variable that would.
     let port = if nightly { None } else { args.control.or_else(|| std::env::var("LANTERN_FIG_CONTROL_PORT").ok().and_then(|p| p.parse().ok())) };
-    // System fonts: index them in the background, then wake the UI (an idle window draws no frames)
-    // to lay text out again with them.
     let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
     // Wakes the window (once it is there) from another thread.
     let wake = |slot: &Arc<Mutex<Option<egui::Context>>>| {
@@ -431,11 +437,6 @@ fn main() -> eframe::Result {
             }
         }
     };
-    let fonts_wake = wake(&ctx_slot);
-    std::thread::spawn(move || {
-        lantern_fig_text::scan_system_fonts();
-        fonts_wake();
-    });
     let mut session = Session::empty();
     // Live sessions: the network threads wake the window when something arrives.
     session.live.install(Box::new(lantern_fig_collab_net::NetLink::new(Arc::new(wake(&ctx_slot)))));
@@ -676,6 +677,7 @@ fn main() -> eframe::Result {
                 nightly_notice: exit_notice,
                 nightly_notice_pending,
                 monitors_at: 0.0,
+                scan_fonts_after_first_frame: true,
                 // The custom title bar's undecorated window must stay borderless, or its caption
                 // and border offset the content and the pointer on some Windows systems (#1343).
                 window_frame: window_frame::WindowFrame::new(custom_titlebar),

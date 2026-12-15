@@ -13,6 +13,14 @@ impl Services for OpenFile {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn settle_open(app: &mut FigApp) {
+    let ctx = crate::framework::headless_context();
+    crate::pending_open::wait_for_pending(app, &ctx, |app, ctx| {
+        ctx.run_ui(egui::RawInput::default(), |ui| crate::pending_open::pending_opens(app, ui.ctx())).textures_delta.clear();
+    });
+}
+
 #[test]
 fn open_dialog_finishes_after_the_async_picker_returns() {
     let dir = std::env::temp_dir().join(format!("lantern-fig-async-open-{}", std::process::id()));
@@ -28,6 +36,8 @@ fn open_dialog_finishes_after_the_async_picker_returns() {
     assert!(app.session.docs.is_empty(), "opening waits for the picker result");
 
     app.poll_dialog(&egui::Context::default());
+    #[cfg(not(target_arch = "wasm32"))]
+    settle_open(&mut app);
     assert_eq!(app.session.docs.len(), 1);
     assert_eq!(app.session.docs[0].path.as_deref(), Some(path.to_string_lossy().as_ref()));
     assert!(!app.ui.home);
@@ -72,6 +82,8 @@ fn save_as_saves_the_file_it_was_opened_for_after_another_tab_comes_to_the_front
     assert!(app.session.docs.iter().all(|d| d.path.is_none()));
     app.windows.current = 0;
     app.poll_dialog(&egui::Context::default());
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::control_async::finish_saves(&mut app);
     let p = path.to_string_lossy();
     assert_eq!(app.session.docs[0].path.as_deref(), Some(p.as_ref()), "A is saved where the user picked");
     assert_eq!(app.session.docs[1].path, None, "B is untouched");
@@ -130,6 +142,8 @@ fn open_dialog_opens_picked_contents_as_a_new_unsaved_document() {
     app.open_dialog();
     assert!(app.session.docs.is_empty(), "opening waits for the picker result");
     app.poll_dialog(&egui::Context::default());
+    #[cfg(not(target_arch = "wasm32"))]
+    settle_open(&mut app);
     assert_eq!(app.session.docs.len(), 1);
     assert_eq!(app.session.docs[0].path, None, "no path to save over");
     assert_eq!(app.session.docs[0].doc.name, "Picked");
@@ -144,6 +158,8 @@ fn import_dialog_imports_picked_contents_into_the_file_in_front() {
     assert_eq!(rectangles(&app), 0);
     app.import_dialog(false);
     app.poll_dialog(&egui::Context::default());
+    #[cfg(not(target_arch = "wasm32"))]
+    settle_open(&mut app);
     assert_eq!(app.session.docs.len(), 1, "imported, not opened");
     assert_eq!(rectangles(&app), 1, "the SVG's content");
 }
