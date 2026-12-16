@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::change::{Change, Entry, Family, Prop, Target};
 use crate::message::{
     Accepted, Access, BranchEvent, BranchReq, BranchStatus, CatchUp, ClientMsg, Hello, MAX_SHARED_BRANCHES, PROTOCOL, Peer, Presence, Processed,
-    Resume, ServerMsg, SharedBranch, Signal, reads_branches, reads_comments, reads_delta_snapshot, reads_design_review, reads_signals,
+    Resume, ServerMsg, SharedBranch, Signal, reads_branches, reads_delta_snapshot, reads_design_review, reads_signals,
 };
 use crate::replica::{Mode, Replica, create_change};
 use crate::{Error, Limits, diff, docprops, same_secret};
@@ -401,7 +401,7 @@ impl Server {
     /// every batch of a commenter that changes more than comment threads. A client that can't
     /// read comment links joins with one as a viewer.
     pub fn join_as(&mut self, hello: Hello, access: Access) -> Result<(u32, Vec<Outgoing>), ServerMsg> {
-        let access = access.for_reader(reads_comments(&hello.client_version));
+        let access = access.for_version(&hello.client_version);
         let refuse = |reason: &str| ServerMsg::Refused { reason: reason.to_string() };
         if hello.protocol != PROTOCOL {
             return Err(refuse(&format!("protocol {} isn't supported (this server speaks {PROTOCOL})", hello.protocol)));
@@ -540,6 +540,11 @@ impl Server {
                 let result = match self.limited.get(&from) {
                     Some(Access::View) => Err(Error::Invalid(VIEW_ONLY.into())),
                     Some(Access::Comment) if !changes.iter().all(Change::is_comment) => Err(Error::Invalid(COMMENT_ONLY.into())),
+                    Some(Access::Content)
+                        if changes.len() > self.limits.max_changes || !crate::content::allows(self.state.document(), &changes) =>
+                    {
+                        Err(Error::Invalid(crate::CONTENT_ONLY.into()))
+                    }
                     _ => {
                         denied = false;
                         self.accept(from, base_seq, &changes)
@@ -901,7 +906,11 @@ impl Server {
 
     fn branch_request(&mut self, from: u32, req: BranchReq) -> Vec<Outgoing> {
         if let Some(access) = self.limited.get(&from) {
-            let why = if *access == Access::View { VIEW_ONLY } else { COMMENT_ONLY };
+            let why = match access {
+                Access::View => VIEW_ONLY,
+                Access::Content => crate::CONTENT_ONLY,
+                Access::Comment | Access::Edit => COMMENT_ONLY,
+            };
             return self.branch_reject(from, req.id(), why);
         }
         match req {

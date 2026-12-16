@@ -540,7 +540,7 @@ impl Session {
     }
 
     /// Why document `uid` can't be edited now, if it can't: you may only view it (or view and
-    /// comment on it: see [`live_comment_edit`](Self::live_comment_edit)) in its session, or it is
+    /// make limited edits: see [`live_limited_edit`](Self::live_limited_edit)) in its session, or it is
     /// on its way to a server.
     pub fn live_read_only(&self, uid: u64) -> Option<&'static str> {
         let live = self.live.doc(uid)?;
@@ -551,11 +551,18 @@ impl Session {
         }
     }
 
-    /// Whether `doc` is session document `uid` with nothing but comment threads changed, and the
-    /// link it was joined with lets you comment: such an edit goes through where others are refused.
-    pub(crate) fn live_comment_edit(&self, uid: u64, doc: &Document) -> bool {
-        let client = self.live.doc(uid).and_then(|l| l.client.as_ref());
-        client.is_some_and(|c| c.access() == Access::Comment && c.changes_only_comments(doc))
+    /// Whether this change is allowed by the limited role in session document `uid`.
+    pub(crate) fn live_limited_edit(&self, uid: u64, doc: &Document) -> bool {
+        let Some(client) = self.live.doc(uid).and_then(|l| l.client.as_ref()) else { return false };
+        match client.access() {
+            Access::Comment => client.changes_only_comments(doc),
+            Access::Content => client.changes_only_content(doc),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn live_content_editor(&self, uid: u64) -> bool {
+        self.live.doc(uid).and_then(|l| l.client.as_ref()).is_some_and(|c| c.access() == Access::Content)
     }
 
     /// The active document can't be edited now (see [`live_read_only`](Self::live_read_only)).

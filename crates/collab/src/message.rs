@@ -29,6 +29,8 @@ pub const HOSTING: &str = "hosting";
 /// The word a client puts in its [`Hello::client_version`] (or its managing connection's) when it
 /// reads [`Access::Comment`]: older ones get a comment link as a view link.
 pub const COMMENTS: &str = "comments";
+/// Clients that understand the content editor role.
+pub const CONTENT_EDITORS: &str = "content-editors";
 
 /// The word a client puts in its [`Hello::client_version`] when it reads [`CatchUp::Packed`]: a
 /// server compresses the document in a welcome only for clients that say so (older ones couldn't
@@ -52,7 +54,10 @@ pub const DELTA_SNAPSHOT: &str = "delta-snapshot";
 
 /// The `client_version` this build announces: its version, then what it reads beyond the protocol.
 pub fn client_version() -> String {
-    format!("{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT}", env!("CARGO_PKG_VERSION"))
+    format!(
+        "{} {SIGNALS} {HOSTING} {COMMENTS} {PACKED} {DESIGN_REVIEW} {BRANCHES} {DELTA_SNAPSHOT} {CONTENT_EDITORS}",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 /// Whether `client_version` announces `word`.
@@ -73,6 +78,11 @@ pub fn reads_hosting(client_version: &str) -> bool {
 /// A [`Hello::client_version`] that announces [`COMMENTS`].
 pub fn reads_comments(client_version: &str) -> bool {
     announces(client_version, COMMENTS)
+}
+
+/// A client that announces support for content editor links.
+pub fn reads_content_editors(client_version: &str) -> bool {
+    announces(client_version, CONTENT_EDITORS)
 }
 
 /// A [`Hello::client_version`] that announces [`PACKED`].
@@ -126,6 +136,7 @@ pub enum Access {
     View,
     /// New levels go at the end: the binary form numbers them.
     Comment,
+    Content,
 }
 
 /// Reads what [`Access`]'s derived `Serialize` writes (a variant's number in the binary form, its
@@ -146,6 +157,7 @@ impl<'de> Deserialize<'de> for Access {
                         Ok(Level(match v {
                             0 => Access::Edit,
                             2 => Access::Comment,
+                            3 => Access::Content,
                             _ => Access::View,
                         }))
                     }
@@ -168,17 +180,18 @@ impl<'de> Deserialize<'de> for Access {
                 Ok(a)
             }
         }
-        d.deserialize_enum("Access", &["edit", "view", "comment"], Unit)
+        d.deserialize_enum("Access", &["edit", "view", "comment", "content"], Unit)
     }
 }
 
 impl Access {
-    /// `"edit"`, `"view"` or `"comment"`.
+    /// The stable name of this role.
     pub fn id(self) -> &'static str {
         match self {
             Access::Edit => "edit",
             Access::View => "view",
             Access::Comment => "comment",
+            Access::Content => "content",
         }
     }
 
@@ -188,6 +201,7 @@ impl Access {
             "edit" => Some(Access::Edit),
             "view" => Some(Access::View),
             "comment" => Some(Access::Comment),
+            "content" => Some(Access::Content),
             _ => None,
         }
     }
@@ -195,7 +209,19 @@ impl Access {
     /// This access as a client can read it: a comment link only views for one that doesn't
     /// announce [`COMMENTS`] (`reads_comments` false).
     pub fn for_reader(self, reads_comments: bool) -> Access {
-        if self == Access::Comment && !reads_comments { Access::View } else { self }
+        match self {
+            Access::Content => Access::View,
+            Access::Comment if !reads_comments => Access::View,
+            _ => self,
+        }
+    }
+
+    pub fn for_version(self, version: &str) -> Access {
+        self.for_capabilities(reads_comments(version), reads_content_editors(version))
+    }
+
+    fn for_capabilities(self, comments: bool, content: bool) -> Access {
+        if self == Access::Content && content { self } else { self.for_reader(comments) }
     }
 }
 
@@ -496,11 +522,17 @@ pub struct NewLink {
 
 impl AdminReply {
     /// This reply as a managing client can read it ([`Access::for_reader`]).
-    pub fn for_reader(mut self, reads_comments: bool) -> AdminReply {
+    pub fn for_reader(self, reads_comments: bool) -> AdminReply {
+        self.for_capabilities(reads_comments, false)
+    }
+
+    /// This reply with the access levels the managing client understands.
+    pub fn for_capabilities(mut self, comments: bool, content: bool) -> AdminReply {
+        let read = |access: Access| access.for_capabilities(comments, content);
         match &mut self {
-            AdminReply::Links(links) => links.iter_mut().for_each(|l| l.access = l.access.for_reader(reads_comments)),
-            AdminReply::Link(l) => l.link.access = l.link.access.for_reader(reads_comments),
-            AdminReply::Team { files, .. } => files.iter_mut().for_each(|f| f.access = f.access.for_reader(reads_comments)),
+            AdminReply::Links(links) => links.iter_mut().for_each(|l| l.access = read(l.access)),
+            AdminReply::Link(l) => l.link.access = read(l.link.access),
+            AdminReply::Team { files, .. } => files.iter_mut().for_each(|f| f.access = read(f.access)),
             _ => {}
         }
         self

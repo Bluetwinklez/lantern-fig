@@ -70,9 +70,14 @@ impl Session {
         self.background.jobs.iter().any(|j| j.command == id)
     }
 
-    /// Stop waiting for command `id`: its answer is ignored when it arrives.
+    /// Stop waiting for command `id` and ask the transport to stop its request.
     pub fn cancel_background(&mut self, id: &str) {
-        self.background.jobs.retain(|j| j.command != id);
+        if let Some(at) = self.background.jobs.iter().position(|j| j.command == id) {
+            let job = self.background.jobs.remove(at);
+            if let Some(link) = self.live.link() {
+                link.cancel_background(job.id);
+            }
+        }
     }
 
     /// The outcome of a command run in the background that finished since the last call: the

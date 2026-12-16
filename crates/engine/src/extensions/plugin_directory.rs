@@ -17,7 +17,7 @@ pub use lantern_fig_collab::message::PluginEntry;
 use lantern_fig_collab::message::{PluginReply, PluginReq};
 pub use lantern_fig_plugin::bundle;
 pub use lantern_fig_plugin::bundle::newer as newer_version;
-use lantern_fig_plugin::bundle::{Asset, Bundle, MAX_ASSETS, check_asset_name, compare_versions, newer, sha256_hex};
+use lantern_fig_plugin::bundle::{Asset, Bundle, MAX_ASSETS, check_asset_name, compare_versions, newer, sha256_hex, verify_release};
 use serde_json::{Value, json};
 
 use crate::cmd::CommandSpec;
@@ -28,6 +28,7 @@ use crate::{EngineError, Result, Session, bad, spec};
 
 /// Why there's no plugin directory here (the browser build, sessions without the network).
 pub const NO_DIRECTORY: &str = "plugin directories on a server need the desktop app, lantern-fig-cli or the MCP server";
+pub const INVALID_SIGNATURE: &str = "The plugin signature could not be verified with the supplied key and SHA-256";
 /// Why a plugin that asks for network access isn't published to or installed from a directory.
 // shortcut: an entry can't carry the hosts (its postcard wire format), so the install confirmation
 // couldn't show them; allow such plugins once the directory protocol negotiates new fields.
@@ -110,6 +111,8 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let server = server(s, cmd, p)?;
     let version = string(p, "version");
+    let pin = string(p, "sha256");
+    let signed = check_signature(s, p, pin.as_deref())?;
     let PluginReply::Bundle { entry, bundle: bytes } = request(s, &server, PluginReq::Fetch { id: id.clone(), version: version.clone() })? else {
         return Err(unexpected(cmd));
     };
@@ -124,7 +127,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     if sha != entry.sha256 {
         return Err(fail("the download doesn't match the SHA-256 the directory lists"));
     }
-    if string(p, "sha256").is_some_and(|want| !want.trim().eq_ignore_ascii_case(&sha)) {
+    if pin.is_some_and(|want| !want.trim().eq_ignore_ascii_case(&sha)) {
         return Err(fail("the download isn't the version that was shown (its SHA-256 differs)"));
     }
     let bundle = Bundle::decode(&bytes, MAX_BUNDLE).map_err(|e| fail(&e))?;
@@ -132,20 +135,26 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     if manifest.id != entry.id || manifest.version != entry.version {
         return Err(fail("its manifest doesn't match the directory's entry"));
     }
+    let source = address(&server);
+    let shown = s.plugins.directory.as_ref().filter(|listing| signed && listing.server == source)
+        .and_then(|listing| listing.entries.iter().find(|shown| shown.id == entry.id && shown.sha256 == sha));
+    let approved = shown.unwrap_or(&entry);
     // What was shown and approved is the entry's access and commands: a bundle whose manifest
     // asks for more is refused, since the manifest is what the plugin then runs under.
-    if manifest.permissions.access == lantern_fig_plugin::manifest::Access::Write && !entry.access.trim().eq_ignore_ascii_case("write") {
+    if manifest.permissions.access == lantern_fig_plugin::manifest::Access::Write && !approved.access.trim().eq_ignore_ascii_case("write") {
         return Err(fail("its manifest asks to write the document, but the directory showed it as read-only"));
     }
-    if !entry.commands.is_empty()
-        && (manifest.permissions.commands.is_empty() || manifest.permissions.commands.iter().any(|c| !entry.commands.contains(c)))
+    if !approved.commands.is_empty()
+        && (manifest.permissions.commands.is_empty() || manifest.permissions.commands.iter().any(|c| !approved.commands.contains(c)))
     {
         return Err(fail("its manifest asks for commands the directory didn't show"));
     }
     if manifest.permissions.network.is_some() {
         return Err(fail(NO_NETWORK));
     }
-    let source = address(&server);
+    if signed && (manifest.api > approved.api || manifest.widget && !approved.widget) {
+        return Err(fail("its manifest doesn't match the directory's entry"));
+    }
     let path = save(s, &mut manifest, &bundle).map_err(|e| fail(&e))?;
     let out = json!({
         "installed": manifest.id,
@@ -153,6 +162,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         "version": manifest.version,
         "permissions": manifest.permissions,
         "sha256": sha,
+        "signed": signed,
         "path": path,
         "source": source,
     });
@@ -160,6 +170,19 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     let mut out = out;
     out["replaced"] = json!(replaced);
     Ok(out)
+}
+
+fn check_signature(s: &Session, p: &Value, sha256: Option<&str>) -> Result<bool> {
+    let (key, sig) = (get(p, "publicKey"), get(p, "signature"));
+    if !s.prefs.require_signed_plugins && key.is_none() && sig.is_none() {
+        return Ok(false);
+    }
+    if let (Some(pin), Some(key), Some(sig)) = (sha256, key.and_then(Value::as_str), sig.and_then(Value::as_str))
+        && verify_release(pin.trim(), key.trim(), sig.trim())
+    {
+        return Ok(true);
+    }
+    Err(EngineError::Other(INVALID_SIGNATURE.into()))
 }
 
 /// Keep an installed plugin's files in its own folder under the install folder (named by the hash
@@ -326,7 +349,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "plugin.directory.install",
             "Install plugin from directory",
-            "{id, version? (default: the latest), confirm: true (required: installing runs the plugin's code), server?, sha256? (the one shown)} downloads, checks the SHA-256 and installs or updates it → {installed, name, version, permissions, sha256, path, source, replaced}",
+            "{id, version? (default: the latest), confirm: true (required: installing runs the plugin's code), server?, sha256? (required with a signature), publicKey? (trusted Ed25519 key in hex), signature? (detached signature in hex)} downloads, checks the SHA-256 and installs or updates it → {installed, name, version, permissions, sha256, signed, path, source, replaced}",
             false,
             install
         ),

@@ -97,9 +97,12 @@ fn in_code(s: &Session) -> bool {
 
 /// Start editing text node `id` with the caret at `caret` (None = select all).
 pub fn begin(s: &mut Session, id: NodeId, caret: Option<usize>, created: bool) -> Result<()> {
+    if s.live_content_editor(s.ds()?.uid) && (created || s.doc()?.node(id).is_some_and(|n| n.locked || n.source.is_some())) {
+        return Err(EngineError::Disabled("text.edit.begin".into(), crate::live::CONTENT_ONLY.into()));
+    }
     let t = text_of(s, id)?;
     let n = t.char_count();
-    s.begin_interaction("Edit text")?;
+    s.begin_text_interaction()?;
     let ds = s.ds_mut()?;
     // Editing the same layer again (a double-click into a text just made) keeps it new.
     let created = created || ds.text_edit.as_ref().is_some_and(|te| te.id == id && te.created);
@@ -117,6 +120,7 @@ pub fn begin(s: &mut Session, id: NodeId, caret: Option<usize>, created: bool) -
 /// Finish editing: an empty new text layer is removed; the session becomes one undo step.
 pub fn end(s: &mut Session) -> Result<()> {
     let Some(te) = s.ds()?.text_edit.clone() else { return Ok(()) };
+    let content = s.live_content_editor(s.ds()?.uid);
     s.ds_mut()?.text_edit = None;
     // A widget's editable field: the typing is put back and the new value goes to the widget's
     // plugin through `widget.setText`, one undo step (or none when nothing changed).
@@ -135,7 +139,7 @@ pub fn end(s: &mut Session) -> Result<()> {
     }
     // A board object's text (a sticky's note) stays when emptied; the object is selected again.
     let owner = s.doc().ok().and_then(|d| crate::board::owner_of_text(d, te.id));
-    let empty = owner.is_none() && text_of(s, te.id).map(|t| t.characters.trim().is_empty()).unwrap_or(false);
+    let empty = !content && owner.is_none() && text_of(s, te.id).map(|t| t.characters.trim().is_empty()).unwrap_or(false);
     if empty {
         let doc = s.doc_mut()?;
         let _ = doc.remove(te.id);
@@ -186,6 +190,7 @@ fn edit(s: &mut Session, f: impl FnOnce(&mut TextData, &mut TextEdit)) -> Result
 /// document untouched, so an IME deletion that finds nothing to delete does not cancel an
 /// in-progress composition.
 fn edit_if(s: &mut Session, f: impl FnOnce(&mut TextData, &mut TextEdit) -> bool) -> Result<bool> {
+    let content = s.live_content_editor(s.ds()?.uid);
     let ds = s.ds_mut()?;
     let Some(mut te) = ds.text_edit.clone() else { return Err(EngineError::Other("not editing text".into())) };
     let before = ds.doc.clone();
@@ -204,13 +209,15 @@ fn edit_if(s: &mut Session, f: impl FnOnce(&mut TextData, &mut TextEdit) -> bool
     te.anchor = te.anchor.min(len);
     // The layer's name follows the characters while it is the name they derive, so the Layers
     // panel keeps up with what the canvas shows; a name the author typed is left alone.
-    if crate::cmd::props::text_name_is_derived(&n.name, derived_before.as_ref()) {
+    if !content && crate::cmd::props::text_name_is_derived(&n.name, derived_before.as_ref()) {
         n.name = derived_after.unwrap_or_default();
     }
-    if n.source.is_some() {
+    if !content && n.source.is_some() {
         n.overrides.insert("characters".into());
     }
-    crate::normalize(doc, &before);
+    if !content {
+        crate::normalize(doc, &before);
+    }
     ds.text_edit = Some(te);
     ds.revision += 1;
     Ok(true)

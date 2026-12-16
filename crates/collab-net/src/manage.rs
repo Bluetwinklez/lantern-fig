@@ -5,6 +5,8 @@
 //! file's team library with one of the file's share links ([`OpenLibrary`], [`library`]), and its
 //! plugin directory ([`OpenPlugins`], [`plugins`]: anyone browses, the key publishes).
 
+use std::net::TcpStream;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use lantern_fig_collab::message::{
@@ -161,12 +163,47 @@ pub fn library(link: &str, req: LibraryReq, limits: &NetLimits, timeout: Duratio
 /// directory (an older server); a request it can't do is a [`PluginReply::Failed`] reply. Never
 /// echoes the key.
 pub fn plugins(server: &Endpoint, key: &str, req: PluginReq, limits: &NetLimits, timeout: Duration) -> Result<PluginReply, String> {
+    plugin_request(server, key, req, limits, timeout, None)
+}
+
+/// A shutdown handle for one background plugin request. Cancellation before the socket is
+/// attached also prevents the WebSocket handshake and any directory request.
+#[derive(Default)]
+pub(crate) struct PluginCancel(Mutex<(bool, Option<TcpStream>)>);
+
+impl PluginCancel {
+    pub(crate) fn cancel(&self) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.0 = true;
+        if let Some(socket) = state.1.take() {
+            crate::net::shutdown(&socket);
+        }
+    }
+
+    fn attach(&self, stream: TcpStream) -> Result<(), String> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.0 {
+            return Err("plugin request cancelled".into());
+        }
+        state.1 = Some(stream);
+        Ok(())
+    }
+}
+
+pub(crate) fn plugin_request(
+    server: &Endpoint,
+    key: &str,
+    req: PluginReq,
+    limits: &NetLimits,
+    timeout: Duration,
+    cancel: Option<&PluginCancel>,
+) -> Result<PluginReply, String> {
     let pick = |m: ServerMsg| match m {
         ServerMsg::Plugins(r) => Some(*r),
         _ => None,
     };
     let open = OpenPlugins { protocol: PROTOCOL, key: key.to_string(), client_version: env!("CARGO_PKG_VERSION").to_string() };
-    let mut ws = connect(server, limits, timeout)?;
+    let mut ws = connect_with_cancel(server, limits, timeout, cancel)?;
     send(&mut ws, &ClientMsg::OpenPlugins(open))?;
     match reply(&mut ws, limits, pick) {
         Ok(PluginReply::Ready { .. }) => {}
@@ -183,7 +220,14 @@ pub fn plugins(server: &Endpoint, key: &str, req: PluginReq, limits: &NetLimits,
 /// A WebSocket to `server` that waits for answers up to the request-reply timeout (a large upload
 /// takes the server a while to keep).
 fn connect(server: &Endpoint, limits: &NetLimits, timeout: Duration) -> Result<Ws, String> {
-    let (stream, _, _) = open(server, timeout, limits)?;
+    connect_with_cancel(server, limits, timeout, None)
+}
+
+fn connect_with_cancel(server: &Endpoint, limits: &NetLimits, timeout: Duration, cancel: Option<&PluginCancel>) -> Result<Ws, String> {
+    let (stream, _, socket) = open(server, timeout, limits)?;
+    if let Some(cancel) = cancel {
+        cancel.attach(socket)?;
+    }
     let (ws, _) = tungstenite::client::client_with_config(server.url(), stream, Some(config(limits.max_server_message)))
         .map_err(|e| format!("{} doesn't answer as a Lantern Fig server: {e}", server.display()))?;
     // A publish uploads a whole file; a large project on a slow link can take several minutes to

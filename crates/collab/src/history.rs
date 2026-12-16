@@ -129,6 +129,11 @@ fn capture(pre: &Replica, post: &Replica, changes: &[Change], same: bool) -> Res
 }
 
 impl Step {
+    /// A content editor's undo restores the fill reference and keeps the shared image asset.
+    pub(crate) fn keep_images(&mut self) {
+        self.writes.retain(|target, _| !matches!(target, Target::Entry(Entry::Image(_))));
+    }
+
     /// The step for batch `batch` that turned `pre` into `post` with `changes`.
     pub fn new(id: u64, label: &str, batch: u64, pre: &Replica, post: &Replica, changes: &[Change]) -> Result<Step, Error> {
         let (writes, nodes) = capture(pre, post, changes, false)?;

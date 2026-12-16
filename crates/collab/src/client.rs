@@ -227,7 +227,11 @@ impl Client {
             Some(label) => {
                 let id = self.next_step;
                 self.next_step += 1;
-                Some(Step::new(id, label, self.next_batch, self.view(), &d.replica, &d.changes)?)
+                let mut step = Step::new(id, label, self.next_batch, self.view(), &d.replica, &d.changes)?;
+                if self.access == Access::Content {
+                    step.keep_images();
+                }
+                Some(step)
             }
             None => None,
         };
@@ -249,6 +253,11 @@ impl Client {
     /// link may send; nothing differing counts too).
     pub fn changes_only_comments(&self, doc: &Document) -> bool {
         diff(self.view(), doc).is_ok_and(|d| d.changes.iter().all(Change::is_comment))
+    }
+
+    /// Whether this edit preserves all the properties a content editor cannot change.
+    pub fn changes_only_content(&self, doc: &Document) -> bool {
+        diff(self.view(), doc).is_ok_and(|d| crate::content::allows(self.document(), &d.changes))
     }
 
     /// Undo the user's last step that still changes something: write back the values it replaced
@@ -715,7 +724,9 @@ impl Client {
         let mut work = base.document().clone();
         // Ids the recompute makes must not collide with those of pending batches.
         work.reserve_ids(NodeId(self.next_id.0.saturating_sub(1)));
-        recompute.recompute(&mut work, before, touched);
+        if self.access != Access::Content {
+            recompute.recompute(&mut work, before, touched);
+        }
         diff(base, &work)
     }
 

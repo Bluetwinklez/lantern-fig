@@ -201,9 +201,10 @@ fn replace(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => Some(req_index(cmd, p, "index")?),
     };
     let bytes = super::create::image_bytes(cmd, p)?;
+    let content = s.live_content_editor(s.ds()?.uid);
     let doc = s.doc_mut()?;
     let (image, width, height) = crate::cmd::create::add_readable_image(doc, bytes).map_err(|e| bad(cmd, e))?;
-    let changed = put_image(doc, &ids, stroke, index, &image)?;
+    let changed = put_image(doc, &ids, stroke, index, &image, content)?;
     if changed == 0 {
         return Err(bad(cmd, if index.is_some() { "no paint at that index" } else { "the layers have no image paints" }));
     }
@@ -212,7 +213,7 @@ fn replace(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Puts `image` in each layer's paint at `index` (default its top image paint), keeping the
 /// paint's fill mode, crop, position and adjustments; returns how many paints changed.
-fn put_image(doc: &mut Document, ids: &[NodeId], stroke: bool, index: Option<usize>, image: &str) -> Result<usize> {
+fn put_image(doc: &mut Document, ids: &[NodeId], stroke: bool, index: Option<usize>, image: &str, content: bool) -> Result<usize> {
     let mut changed = 0;
     for &id in ids {
         let n = doc.get_mut(id)?;
@@ -221,13 +222,16 @@ fn put_image(doc: &mut Document, ids: &[NodeId], stroke: bool, index: Option<usi
         let Some(paint) = at.and_then(|i| list.get_mut(i)) else { continue };
         match &mut paint.kind {
             PaintKind::Image(img) => img.image = image.to_string(),
+            _ if content => continue,
             kind => *kind = Paint::image(image.to_string(), ImageScaleMode::Fill).kind,
         }
-        // Like any paint edit, the layer leaves its paint style.
-        if stroke {
-            n.styles.stroke = None;
-        } else {
-            n.styles.fill = None;
+        // Ordinary paint edits detach the style. A content replacement keeps it.
+        if !content {
+            if stroke {
+                n.styles.stroke = None;
+            } else {
+                n.styles.fill = None;
+            }
         }
         changed += 1;
     }
@@ -491,7 +495,7 @@ fn sync_edits(s: &mut Session, _: &Value) -> Result<Value> {
         let put = super::create::read_path(&edit.path)
             .map_err(|e| e.to_string())
             .and_then(|bytes| super::create::add_readable_image(doc, bytes))
-            .and_then(|(image, ..)| put_image(doc, &[edit.id], false, Some(index), &image).map_err(|e| e.to_string()));
+            .and_then(|(image, ..)| put_image(doc, &[edit.id], false, Some(index), &image, false).map_err(|e| e.to_string()));
         match put {
             Ok(_) => updated.push(json!({"id": edit.id, "path": edit.path})),
             Err(e) => errors.push(format!("{}: {e}", edit.path)),

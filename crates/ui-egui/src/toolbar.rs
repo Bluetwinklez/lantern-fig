@@ -444,6 +444,7 @@ fn view_only_toolbar(app: &mut FigApp, ui: &mut Ui, why: &'static str) {
     let tools = if comment { &moving[..] } else { &moving[..2] };
     let (label, badge_icon) = match why {
         lantern_fig_engine::live::PUBLISHING => (tr("Publishing…"), Icon::Eye),
+        lantern_fig_engine::live::CONTENT_ONLY => (tr("Content Editor"), Icon::Eye),
         _ if comment => (tr("Can comment"), Icon::Comment),
         _ => (tr("View only"), Icon::Eye),
     };

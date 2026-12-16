@@ -551,6 +551,7 @@ pub const VIEW_ONLY: &str = "View only: the link you joined with lets you see th
 /// Why an edit other than to comment threads of a server file you joined with a comment link is
 /// refused.
 pub const COMMENT_ONLY: &str = "Can comment: the link you joined with lets you see this file and comment on it, not change it";
+pub use lantern_fig_collab::CONTENT_ONLY;
 
 /// Why a session document can't be edited with `access` (`None`: it can).
 pub(crate) fn limited_by(access: Access) -> Option<&'static str> {
@@ -558,6 +559,7 @@ pub(crate) fn limited_by(access: Access) -> Option<&'static str> {
         Access::Edit => None,
         Access::View => Some(VIEW_ONLY),
         Access::Comment => Some(COMMENT_ONLY),
+        Access::Content => Some(CONTENT_ONLY),
     }
 }
 

@@ -1,6 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! [`NetLink`]: the engine's [`LiveLink`] over the network.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,13 +55,21 @@ pub struct NetLink {
     libraries: Inbox,
     /// Background library requests are out.
     fetching: Arc<AtomicBool>,
+    plugin_requests: BTreeMap<u64, Arc<manage::PluginCancel>>,
 }
 
 impl NetLink {
     /// `wake` is called (from network threads) whenever something arrives for the UI.
     pub fn new(wake: Waker) -> Self {
         let libraries = Inbox::new(wake.clone());
-        Self { limits: NetLimits::default(), sessions: Sessions::new(wake), guest: |c| c, libraries, fetching: Arc::default() }
+        Self {
+            limits: NetLimits::default(),
+            sessions: Sessions::new(wake),
+            guest: |c| c,
+            libraries,
+            fetching: Arc::default(),
+            plugin_requests: BTreeMap::new(),
+        }
     }
 
     /// With other transport limits.
@@ -260,7 +269,7 @@ impl LiveLink for NetLink {
     }
 
     fn plugins(&mut self, server: &str, req: PluginReq) -> Result<PluginReply, String> {
-        plugins(server, req, &self.limits)
+        plugins(server, req, &self.limits, None)
     }
 
     fn hosting(&mut self, server: &str, file: &str, owner: &str, req: Option<Admin>) -> Result<(HostInfo, Option<AdminReply>), String> {
@@ -282,9 +291,13 @@ impl LiveLink for NetLink {
     fn background(&mut self, job: u64, req: NetRequest) -> bool {
         let (inbox, limits) = (self.libraries.clone(), self.limits);
         let (failed, failure) = (inbox.clone(), req.failure());
+        let cancel = matches!(&req, NetRequest::Plugins { .. }).then(|| Arc::new(manage::PluginCancel::default()));
+        if let Some(cancel) = &cancel {
+            self.plugin_requests.insert(job, cancel.clone());
+        }
         let spawned = std::thread::Builder::new().name("server-request".into()).spawn(move || {
             let reply = match req {
-                NetRequest::Plugins { server, req } => NetReply::Plugins(plugins(&server, req, &limits)),
+                NetRequest::Plugins { server, req } => NetReply::Plugins(plugins(&server, req, &limits, cancel.as_deref())),
                 NetRequest::Library { link, req } => NetReply::Library(manage::library(&link, req, &limits, CONNECT)),
                 NetRequest::Upload(o) => NetReply::Upload(upload(o, &limits)),
                 NetRequest::Hosting { server, file, owner, req } => NetReply::Hosting(hosting(&server, &file, &owner, req, &limits)),
@@ -295,9 +308,16 @@ impl LiveLink for NetLink {
             inbox.push(Event::Net { job, reply: Box::new(reply) });
         });
         if let Err(e) = spawned {
+            self.plugin_requests.remove(&job);
             failed.push(Event::Net { job, reply: Box::new(failure(format!("can't start a thread for the request: {e}"))) });
         }
         true
+    }
+
+    fn cancel_background(&mut self, job: u64) {
+        if let Some(cancel) = self.plugin_requests.remove(&job) {
+            cancel.cancel();
+        }
     }
 
     fn library_background(&mut self, jobs: Vec<(String, LibraryReq)>) {
@@ -367,6 +387,11 @@ impl LiveLink for NetLink {
 
     fn poll(&mut self) -> Vec<(SessionId, Event)> {
         let mut out: Vec<(SessionId, Event)> = self.libraries.drain().into_iter().map(|e| (NO_SESSION, e)).collect();
+        for (_, event) in &out {
+            if let Event::Net { job, .. } = event {
+                self.plugin_requests.remove(job);
+            }
+        }
         out.extend(self.sessions.poll());
         out
     }
@@ -406,15 +431,18 @@ fn share(server: &str, file: &str, owner: &str, revoke: &[String], create: bool,
 }
 
 /// One request to the plugin directory at `server` (its key in the address's query, if any).
-fn plugins(server: &str, req: PluginReq, limits: &NetLimits) -> Result<PluginReply, String> {
+fn plugins(server: &str, req: PluginReq, limits: &NetLimits, cancel: Option<&manage::PluginCancel>) -> Result<PluginReply, String> {
     let (server, query) = Endpoint::parse(server)?;
     let key = query.into_iter().find(|(k, _)| k == "key").map(|(_, v)| v).unwrap_or_default();
     requests::key_over_tls(&server, Some(&key))?;
-    manage::plugins(&server, key.trim(), req, limits, CONNECT)
+    manage::plugin_request(&server, key.trim(), req, limits, CONNECT, cancel)
 }
 
 impl Drop for NetLink {
     fn drop(&mut self) {
+        for cancel in self.plugin_requests.values() {
+            cancel.cancel();
+        }
         for id in self.sessions.ids() {
             self.leave(id);
         }

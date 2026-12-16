@@ -52,7 +52,7 @@ impl Session {
             return None;
         }
         let (id, doc, synced) = (live.id, ds.doc.clone(), live.synced.clone());
-        if self.live_read_only(uid).is_some() && !self.live_comment_edit(uid, &doc) {
+        if self.live_read_only(uid).is_some() && !self.live_limited_edit(uid, &doc) {
             // Nothing goes out: what changed outside a command is put back.
             if let Some(s) = synced {
                 self.apply_remote(uid, s);
@@ -235,7 +235,14 @@ impl Session {
             let Some(client) = live.client.as_mut() else { return };
             let doc = super::events::with_own_library(&self.docs, uid, client.document().clone());
             // Edits the server refused were rolled back: say why (the UI's toast).
-            let notices: Vec<String> = client.take_notices().iter().map(lantern_fig_collab::Notice::message).collect();
+            let notices: Vec<String> = client
+                .take_notices()
+                .iter()
+                .map(|notice| match notice {
+                    lantern_fig_collab::Notice::Rejected { reason, .. } if reason == crate::live::CONTENT_ONLY => reason.clone(),
+                    _ => notice.message(),
+                })
+                .collect();
             live.synced = Some(doc.clone());
             if !notices.is_empty() {
                 self.message = Some(notices.join("; "));

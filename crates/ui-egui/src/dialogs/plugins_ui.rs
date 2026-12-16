@@ -53,6 +53,8 @@ pub struct PluginsWindow {
     pub server: Option<String>,
     pub query: String,
     pub confirm: Option<String>,
+    signing_key: String,
+    signature: String,
     /// A manifest picked to import whose network access the user hasn't approved yet (checked, not
     /// installed).
     pub import: Option<InstalledPlugin>,
@@ -430,7 +432,11 @@ fn manage_window(app: &mut FigApp, ctx: &Context) {
             app.cancel_background(INSTALL);
             app.run_background(ctx, LIST, json!({"server": server}), Box::new(|_, _, _| {}));
         }
-        Some(Manage::Confirm(id)) => app.ui.plugins_manage.confirm = Some(id),
+        Some(Manage::Confirm(id)) => {
+            app.ui.plugins_manage.signing_key.clear();
+            app.ui.plugins_manage.signature.clear();
+            app.ui.plugins_manage.confirm = Some(id);
+        }
         Some(Manage::StopBrowsing) => app.cancel_background(LIST),
         None => {}
     }
@@ -479,6 +485,11 @@ fn installed_tab(app: &FigApp, ui: &mut Ui, t: &Tokens) -> Option<Manage> {
 /// Remove. Nothing is fetched until Browse is pressed.
 fn browse_tab(app: &mut FigApp, ui: &mut Ui, t: &Tokens) -> Option<Manage> {
     let mut asked = None;
+    if widgets::checkbox(ui, app.session.prefs.require_signed_plugins, tr("Require signed plugin releases")) {
+        app.session.prefs.require_signed_plugins = !app.session.prefs.require_signed_plugins;
+        app.services.save_prefs(&app.session.prefs);
+    }
+    widgets::label(ui, tr("Browse contacts the server you enter. Plugins download only when you confirm an install or update."), t.text_secondary);
     let mut server = app.ui.plugins_manage.server.clone().or_else(|| app.session.prefs.plugin_directory.clone()).unwrap_or_default();
     let loading = app.session.waiting_for(LIST);
     ui.horizontal(|ui| {
@@ -590,6 +601,7 @@ fn confirm_window(app: &mut FigApp, ctx: &Context, t: &Tokens) {
     };
     let update = installed_version(&app.session, &e.id).is_some();
     let installing = app.session.waiting_for(INSTALL);
+    let signed = app.session.prefs.require_signed_plugins;
     let title = if update { tr("Update plugin") } else { tr("Install plugin") };
     let (mut open, mut install, mut cancel) = (true, false, false);
     window(title, ctx).id(Id::unique("plugin_install_confirm")).open(&mut open).show(ctx, |ui| {
@@ -629,12 +641,16 @@ fn confirm_window(app: &mut FigApp, ctx: &Context, t: &Tokens) {
         );
         ui.add_space(4.0);
         widgets::label(ui, &trf("SHA-256: {sha}…", &[("sha", &e.sha256.get(..16).unwrap_or_default())]), t.text_secondary);
+        if signed {
+            signing_details(&mut app.ui.plugins_manage, ui, t, installing);
+        }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             if installing {
                 widgets::label(ui, tr("Installing…"), t.text_secondary);
             } else {
-                install = widgets::button(ui, if update { tr("Update") } else { tr("Install") }, true, true).clicked();
+                let ready = !signed || (!app.ui.plugins_manage.signing_key.trim().is_empty() && !app.ui.plugins_manage.signature.trim().is_empty());
+                install = widgets::button(ui, if update { tr("Update") } else { tr("Install") }, true, ready).clicked();
             }
             cancel = widgets::button(ui, tr("Cancel"), false, true).clicked();
         });
@@ -645,7 +661,11 @@ fn confirm_window(app: &mut FigApp, ctx: &Context, t: &Tokens) {
     }
     if install {
         // The window stays open (Installing…) until the download is in; an error leaves it open.
-        let params = json!({"id": e.id, "version": e.version, "sha256": e.sha256, "server": server, "confirm": true});
+        let mut params = json!({"id": e.id, "version": e.version, "sha256": e.sha256, "server": server, "confirm": true});
+        if signed {
+            params["publicKey"] = json!(app.ui.plugins_manage.signing_key.trim());
+            params["signature"] = json!(app.ui.plugins_manage.signature.trim());
+        }
         app.run_background(
             ctx,
             INSTALL,
@@ -658,6 +678,18 @@ fn confirm_window(app: &mut FigApp, ctx: &Context, t: &Tokens) {
             }),
         );
     }
+}
+
+fn signing_details(state: &mut PluginsWindow, ui: &mut Ui, t: &Tokens, installing: bool) {
+    widgets::label(ui, tr("Get the public key from a publisher you trust. Use the detached signature for this release."), t.text_secondary);
+    ui.add_enabled_ui(!installing, |ui| {
+        let label = tr("Publisher public key (hex)");
+        let field = widgets::text_input(ui, Id::unique("plugin_signing_key"), &mut state.signing_key, 340.0, label);
+        crate::a11y::text(&field, label, &state.signing_key);
+        let label = tr("Release signature (hex)");
+        let field = widgets::text_input(ui, Id::unique("plugin_signature"), &mut state.signature, 340.0, label);
+        crate::a11y::text(&field, label, &state.signature);
+    });
 }
 
 /// "1.0 · can edit · development: <path>" under a plugin's name.

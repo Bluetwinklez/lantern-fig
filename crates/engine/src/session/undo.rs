@@ -53,8 +53,18 @@ impl Session {
 
     /// Start a gesture: later [`preview`](Self::preview) calls re-apply edits to this snapshot.
     pub fn begin_interaction(&mut self, label: &str) -> Result<()> {
+        self.begin_interaction_with_access(label, false)
+    }
+
+    pub(crate) fn begin_text_interaction(&mut self) -> Result<()> {
+        self.begin_interaction_with_access("Edit text", true)
+    }
+
+    fn begin_interaction_with_access(&mut self, label: &str, text: bool) -> Result<()> {
         textpreview::end(self);
-        if let Some(why) = self.active_read_only() {
+        if let Some(why) = self.active_read_only()
+            && !(text && why == crate::live::CONTENT_ONLY)
+        {
             return Err(EngineError::Disabled(label.to_string(), why.into()));
         }
         let ds = self.ds_mut()?;

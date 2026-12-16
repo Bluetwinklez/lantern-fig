@@ -127,6 +127,25 @@ fn temp(tag: &str) -> PathBuf {
 const ID: &str = "org.example.tiny";
 
 #[test]
+fn requiring_signatures_checks_the_pin_before_fetching() {
+    let (mut s, d) = session();
+    assert!(!s.prefs.require_signed_plugins);
+    s.prefs.require_signed_plugins = true;
+    offer(&d, ID, "1.0.0");
+    let server = "ws://127.0.0.1:9/";
+    let sha = sha256_hex(&bundle(ID, "1.0.0"));
+    for params in [
+        json!({"id": ID, "server": server, "confirm": true}),
+        json!({"id": ID, "server": server, "confirm": true, "sha256": sha, "publicKey": "invalid", "signature": "invalid"}),
+    ] {
+        let e = s.start_background("plugin.directory.install", params).unwrap_err();
+        assert_eq!(e.to_string(), crate::plugin_directory::INVALID_SIGNATURE);
+    }
+    assert_eq!(fetches(&d), 0);
+    assert!(s.prefs.plugins.is_empty());
+}
+
+#[test]
 fn listing_remembers_the_server_without_its_key() {
     let (mut s, d) = session();
     offer(&d, ID, "1.0.0");

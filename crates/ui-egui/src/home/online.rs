@@ -43,8 +43,33 @@ pub struct OnlineUi {
     /// Rename… was chosen for this file (server, id) and the name being typed.
     pub rename: Option<(String, String, String)>,
     focus_rename: bool,
+    content_links: Option<ContentLinks>,
     /// The Files on a server window (open when `Some`).
     pub server_files: Option<ServerFiles>,
+}
+
+#[derive(Default)]
+struct ContentLinks {
+    server: String,
+    file: String,
+    rows: Vec<(String, String)>,
+    loaded: bool,
+}
+
+impl ContentLinks {
+    fn reload(app: &mut FigApp, ctx: &egui::Context) {
+        let Some(state) = &app.ui.online.content_links else { return };
+        let (server, file) = (state.server.clone(), state.file.clone());
+        manage(app, ctx, (&server, &file), "links", json!({}), Box::new(|app, _, result| {
+            if let Some(state) = &mut app.ui.online.content_links {
+                state.rows = result["links"].as_array().into_iter().flatten()
+                    .filter(|link| link["access"] == "content")
+                    .filter_map(|link| Some((link["id"].as_str()?.into(), link["label"].as_str()?.into())))
+                    .collect();
+                state.loaded = true;
+            }
+        }));
+    }
 }
 
 /// What a row says after the file's name.
@@ -229,6 +254,11 @@ fn row(app: &mut FigApp, ui: &mut Ui, t: &Tokens, f: &OnlineFile, busy: bool) {
             app.toast(tr("Invite link copied"));
             ui.close();
         }
+        if item(ui, tr("Content Editor links…"), !busy) {
+            app.ui.online.content_links = Some(ContentLinks { server: f.server.clone(), file: f.file.clone(), ..ContentLinks::default() });
+            ContentLinks::reload(app, &ctx);
+            ui.close();
+        }
         widgets::separator(ui);
         if item(ui, tr("Rename on the server…"), !busy) {
             app.ui.online.rename = Some((f.server.clone(), f.file.clone(), f.name.clone()));
@@ -362,6 +392,7 @@ pub fn dialog_keys(app: &mut FigApp, ctx: &egui::Context) {
 pub fn dialogs(app: &mut FigApp, ctx: &egui::Context) {
     dialog_keys(app, ctx);
     server_files::dialog(app, ctx);
+    content_links_dialog(app, ctx);
     let t = Tokens::get(ctx);
     if let Some((server, file, name)) = app.ui.online.remove.take() {
         let (mut open, mut cancel, mut go) = (true, false, false);
@@ -416,6 +447,67 @@ pub fn dialogs(app: &mut FigApp, ctx: &egui::Context) {
         } else if open && !cancel {
             app.ui.online.rename = Some((server, file, name));
         }
+    }
+}
+
+fn content_links_dialog(app: &mut FigApp, ctx: &egui::Context) {
+    let Some(state) = &app.ui.online.content_links else { return };
+    let t = Tokens::get(ctx);
+    let busy = app.session.waiting_for(MANAGE);
+    let (mut open, mut create, mut refresh) = (true, false, false);
+    let mut revoke = None;
+    crate::dialogs::window(tr("Content Editor links"), ctx).id(egui::Id::unique("online_content_links")).open(&mut open).show(ctx, |ui| {
+        ui.set_width(380.0);
+        widgets::label(ui, tr("Content Editor links can change text and replace existing image fills"), t.text_secondary);
+        widgets::label(ui, tr("Manage these links here. Stopping standard sharing leaves them active."), t.text_secondary);
+        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+            for (id, label) in &state.rows {
+                ui.horizontal(|ui| {
+                    ui.label(trf("{label} ({id})", &[("label", label), ("id", id)]));
+                    if widgets::button(ui, tr("Revoke link"), false, !busy).clicked() {
+                        revoke = Some(id.clone());
+                    }
+                });
+            }
+        });
+        if busy {
+            widgets::label(ui, tr("Asking the server…"), t.text_secondary);
+        } else if state.loaded && state.rows.is_empty() {
+            widgets::label(ui, tr("No Content Editor links"), t.text_secondary);
+        }
+        ui.horizontal(|ui| {
+            create = widgets::button(ui, tr("Create and copy link"), true, !busy && state.loaded).clicked();
+            refresh = widgets::button(ui, tr("Refresh"), false, !busy).clicked();
+        });
+    });
+    if !open {
+        app.ui.online.content_links = None;
+    } else if create || revoke.is_some() {
+        let (server, file) = (state.server.clone(), state.file.clone());
+        let (action, params) = match revoke {
+            Some(id) => ("revoke", json!({"link": id})),
+            None => ("createLink", json!({"access": "content", "label": tr("Content Editor")})),
+        };
+        let target = (server.clone(), file.clone());
+        manage(app, ctx, (&server, &file), action, params, Box::new(move |app, ctx, result| {
+            if create {
+                if result["access"] == "content" {
+                    if let Some(link) = result["link"].as_str() {
+                        app.clipboard_set_text(link);
+                        app.toast(tr("Invite link copied"));
+                    }
+                } else {
+                    app.toast(tr("The server did not grant the Content Editor role"));
+                    if let Some(id) = result["id"].as_str() {
+                        manage(app, ctx, (&target.0, &target.1), "revoke", json!({"link": id}), Box::new(|app, ctx, _| ContentLinks::reload(app, ctx)));
+                        return;
+                    }
+                }
+            }
+            ContentLinks::reload(app, ctx);
+        }));
+    } else if refresh {
+        ContentLinks::reload(app, ctx);
     }
 }
 

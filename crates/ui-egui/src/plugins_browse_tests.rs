@@ -67,6 +67,7 @@ impl LiveLink for Link {
 struct Wire {
     out: Vec<(u64, PluginReq)>,
     answers: Vec<Event>,
+    cancelled: Vec<u64>,
 }
 
 struct Later(Arc<Mutex<Wire>>);
@@ -92,6 +93,9 @@ impl LiveLink for Later {
             self.0.lock().unwrap().out.push((job, req));
         }
         true
+    }
+    fn cancel_background(&mut self, job: u64) {
+        self.0.lock().unwrap().cancelled.push(job);
     }
 }
 
@@ -204,7 +208,9 @@ fn browsing_and_installing_show_progress_and_never_wait() {
     assert!(shows(&mut u, "Fetching from the server…") && !named(&mut u, "Cancel").is_empty(), "Browse shows it's on its way");
     // Cancel stops waiting: the late answer is dropped.
     let cancel = centre(&named(&mut u, "Cancel")[0]);
+    let job = wire.lock().unwrap().out[0].0;
     click(&mut u, cancel);
+    assert_eq!(wire.lock().unwrap().cancelled, vec![job]);
     assert_eq!(deliver(&wire, &bytes), 1);
     u.frame(vec![]);
     assert!(u.app.session.plugins.directory.is_none() && !u.app.session.waiting_for("plugin.directory.list"));

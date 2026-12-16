@@ -72,15 +72,14 @@ const BURST: usize = 256;
 enum Kind {
     /// In `file`'s session as client `id`, through link `link`.
     Joined { file: String, id: u32, link: Option<String> },
-    /// Managing the server's files; `comments`: its client reads comment links.
-    Managing { comments: bool },
+    /// Managing the server's files.
+    Managing { comments: bool, content: bool },
     /// Using `file`'s team library through link `link` of `access` (revoking it disconnects).
     Library { file: String, access: Access, link: Option<String> },
     /// Using the plugin directory; `publisher`: with the server's key.
     Plugins { publisher: bool },
-    /// Publishing without the key, or managing the file `owns` with its owner token; `comments`:
-    /// its client reads comment links.
-    Hosting { owns: Option<String>, comments: bool },
+    /// Publishing without the key, or managing the file `owns` with its owner token.
+    Hosting { owns: Option<String>, comments: bool, content: bool },
 }
 
 /// A connection whose first message the hub is looking at.
@@ -487,7 +486,8 @@ impl<B: Backend> Hub<B> {
         }
         log::info!("live session: connection {conn} manages files");
         let comments = message::reads_comments(&m.client_version);
-        self.take_in(conn, c, Kind::Managing { comments }, &ServerMsg::Admin(Box::new(AdminReply::Ready)));
+        let content = message::reads_content_editors(&m.client_version);
+        self.take_in(conn, c, Kind::Managing { comments, content }, &ServerMsg::Admin(Box::new(AdminReply::Ready)));
     }
 
     fn open_library(&mut self, conn: u64, o: OpenLibrary, c: Pending) {
@@ -495,7 +495,7 @@ impl<B: Backend> Hub<B> {
             return refuse(&c.out, &unsupported(o.protocol));
         }
         let (access, link) = match self.backend.admit(&o.file, &o.token) {
-            Ok(a) => (a.access.for_reader(message::reads_comments(&o.client_version)), a.link),
+            Ok(a) => (a.access.for_version(&o.client_version), a.link),
             Err(why) => return refuse(&c.out, &why),
         };
         self.take_in(conn, c, Kind::Library { file: o.file, access, link }, &ServerMsg::Library(Box::new(LibraryReply::Ready { access })));
@@ -528,7 +528,8 @@ impl<B: Backend> Hub<B> {
         };
         let owns = (!o.owner.is_empty()).then(|| o.file.clone());
         let comments = message::reads_comments(&o.client_version);
-        self.take_in(conn, c, Kind::Hosting { owns, comments }, &ServerMsg::Hosting(Box::new(info)));
+        let content = message::reads_content_editors(&o.client_version);
+        self.take_in(conn, c, Kind::Hosting { owns, comments, content }, &ServerMsg::Hosting(Box::new(info)));
     }
 
     /// A join code: the file it opens and the token to join it with, then the connection closes
@@ -581,9 +582,12 @@ impl<B: Backend> Hub<B> {
     /// Answer a managing or hosting request (as its client reads it), and disconnect whoever it
     /// affects.
     fn handled(&mut self, conn: u64, handled: Handled) {
-        let comments =
-            self.conns.get(&conn).is_some_and(|c| matches!(c.kind, Kind::Managing { comments: true } | Kind::Hosting { comments: true, .. }));
-        self.answer(conn, &ServerMsg::Admin(Box::new(handled.reply.for_reader(comments))));
+        let (comments, content) = match self.conns.get(&conn).map(|c| &c.kind) {
+            Some(Kind::Managing { comments, content } | Kind::Hosting { comments, content, .. }) => (*comments, *content),
+            _ => (false, false),
+        };
+        let reply = handled.reply.for_capabilities(comments, content);
+        self.answer(conn, &ServerMsg::Admin(Box::new(reply)));
         for (file, link) in handled.revoked {
             let with = |joined: bool| -> Vec<u64> {
                 let uses = |c: &Conn| match &c.kind {

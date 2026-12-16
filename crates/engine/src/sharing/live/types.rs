@@ -159,7 +159,7 @@ impl SessionInfo {
         match access {
             Access::Edit => Some((&self.link, &self.url)),
             Access::View => self.view.as_ref().map(|v| (v.link.as_str(), v.url.as_str())),
-            Access::Comment => None,
+            Access::Comment | Access::Content => None,
         }
     }
 }
@@ -233,6 +233,7 @@ impl Shared {
             Access::Edit => Some(&self.edit),
             Access::View => self.view.as_ref(),
             Access::Comment => self.comment.as_ref(),
+            Access::Content => None,
         }
     }
 
@@ -609,6 +610,8 @@ pub trait LiveLink: Send {
     fn background(&mut self, _job: u64, _req: NetRequest) -> bool {
         false
     }
+    /// Stop a background request if the transport supports cancelling it.
+    fn cancel_background(&mut self, _job: u64) {}
     /// Remove client `client` from session `session`, which this link hosts: they are
     /// disconnected and can't join again from their address while it runs. Returns at once.
     fn remove(&mut self, _session: SessionId, _client: u32) -> std::result::Result<(), String> {

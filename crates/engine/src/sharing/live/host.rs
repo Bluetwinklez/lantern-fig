@@ -116,7 +116,9 @@ const NO_COMMENT_LINK: &str =
 
 /// The `access` parameter of `cmd`, if given.
 fn access_param(cmd: &str, p: &Value) -> Result<Option<Access>> {
-    string(p, "access").map(|a| Access::parse(&a).ok_or_else(|| bad(cmd, "`access` must be \"edit\", \"comment\" or \"view\""))).transpose()
+    string(p, "access")
+        .map(|a| Access::parse(&a).ok_or_else(|| bad(cmd, "`access` must be \"edit\", \"comment\", \"content\" or \"view\"")))
+        .transpose()
 }
 
 /// `collab.share`: share the open file with join codes, online or on the local network, or (shared
@@ -129,6 +131,9 @@ pub(super) fn share(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad(CMD, "`via` must be \"online\" or \"local\"")),
     };
     let access = access_param(CMD, p)?;
+    if access == Some(Access::Content) {
+        return Err(bad(CMD, "use collab.manageFile to create a Content Editor link"));
+    }
     // A share of this file is there already: only which code is shown changes, or (the file is
     // on the server, not shared at the moment) it gets new links and codes. Nothing is published
     // twice.

@@ -15,6 +15,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # A bundle's SHA-256 (plugin directories list it; the app checks downloads against it).
 sha2 = { workspace = true }
+ed25519-dalek = { version = "=2.2.0", default-features = false }
 thiserror = { workspace = true }
 
 # The plugin interpreter; the browser build runs no plugins (src/sandbox.rs, #2720).

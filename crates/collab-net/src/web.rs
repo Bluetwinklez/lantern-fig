@@ -180,20 +180,22 @@ pub struct NetLink {
     background: Inbox,
     /// A check of the team libraries is out.
     fetching: Arc<AtomicBool>,
+    plugin_requests: BTreeMap<u64, u64>,
 }
 
 impl NetLink {
     /// `wake` is called whenever something arrives for the UI (egui's `request_repaint`).
     pub fn new(wake: Waker) -> Self {
-        Self { background: Inbox::new(wake.clone()), sessions: Sessions::new(wake), fetching: Arc::default() }
+        Self { background: Inbox::new(wake.clone()), sessions: Sessions::new(wake), fetching: Arc::default(), plugin_requests: BTreeMap::new() }
     }
 
     /// Run `next` on a connection of its own, its answers for the background.
-    fn ask(&self, next: exchange::Next) {
+    fn ask(&self, next: exchange::Next) -> u64 {
         let (id, sock) = socket();
         // The exchanges name their own servers.
         let cfg = GuestConfig::new(Invite::new("", "", ""), String::new());
         run(id, Driver::asking(sock, cfg, next, self.background.clone(), Instant::now()));
+        id
     }
 
     /// Session `session` runs on connection `id` now (the one it had ends).
@@ -246,9 +248,19 @@ impl LiveLink for NetLink {
     }
 
     fn background(&mut self, job: u64, req: NetRequest) -> bool {
+        let plugin = matches!(&req, NetRequest::Plugins { .. });
         let Some(next) = exchange::background(job, req) else { return false };
-        self.ask(next);
+        let id = self.ask(next);
+        if plugin {
+            self.plugin_requests.insert(job, id);
+        }
         true
+    }
+
+    fn cancel_background(&mut self, job: u64) {
+        if let Some(id) = self.plugin_requests.remove(&job) {
+            with_driver(id, |d, now| d.leave(now));
+        }
     }
 
     fn library_background(&mut self, jobs: Vec<(String, LibraryReq)>) {
@@ -277,6 +289,11 @@ impl LiveLink for NetLink {
 
     fn poll(&mut self) -> Vec<(SessionId, Event)> {
         let mut out: Vec<(SessionId, Event)> = self.background.drain().into_iter().map(|e| (NO_SESSION, e)).collect();
+        for (_, event) in &out {
+            if let Event::Net { job, .. } = event {
+                self.plugin_requests.remove(job);
+            }
+        }
         out.extend(self.sessions.poll());
         out
     }
@@ -284,6 +301,9 @@ impl LiveLink for NetLink {
 
 impl Drop for NetLink {
     fn drop(&mut self) {
+        for id in std::mem::take(&mut self.plugin_requests).into_values() {
+            with_driver(id, |d, now| d.leave(now));
+        }
         for id in self.sessions.ids() {
             self.leave(id);
         }

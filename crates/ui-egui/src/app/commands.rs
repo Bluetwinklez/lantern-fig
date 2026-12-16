@@ -101,7 +101,16 @@ impl FigApp {
 
     /// Show command `id`'s error.
     pub(crate) fn failed(&mut self, id: &str, e: &lantern_fig_engine::EngineError) {
-        let msg = e.to_string();
+        use lantern_fig_engine::EngineError;
+        let msg = match e {
+            EngineError::Disabled(_, reason) if reason == lantern_fig_engine::live::CONTENT_ONLY => {
+                crate::i18n::tr("Content Editor links can change text and replace existing image fills").to_string()
+            }
+            EngineError::Other(reason) if reason == lantern_fig_engine::plugin_directory::INVALID_SIGNATURE => {
+                crate::i18n::tr("The plugin signature could not be verified with the supplied key and SHA-256").to_string()
+            }
+            _ => e.to_string(),
+        };
         // A plugin's failure text may carry CR or terminal controls: log it escaped.
         log::warn!("{id}: {}", msg.escape_debug());
         self.show_error(msg);

@@ -43,6 +43,7 @@ use std::collections::BTreeSet;
 pub use change::Target;
 pub use change::{Change, DocProp, Entry, Json, Prop};
 pub use client::{Client, HISTORY_LIMIT};
+pub use content::CONTENT_ONLY;
 pub use diff::{Diff, diff};
 pub use lantern_fig_doc::{Document, NodeId};
 pub use history::{BatchKind, Notice};
@@ -52,6 +53,8 @@ pub use message::{
 };
 pub use replica::{Applied, Mode, Replica};
 pub use server::{COMMENT_ONLY, Journal, Outgoing, Server, SessionState, VIEW_ONLY};
+
+mod content;
 
 /// Compare secrets (tokens, keys, their hashes) without stopping at the first difference.
 pub fn same_secret(a: &str, b: &str) -> bool {

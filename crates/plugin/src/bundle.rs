@@ -208,3 +208,49 @@ impl Bundle {
         Ok(m)
     }
 }
+/// Verify the publisher's detached signature over the SHA-256 of the complete encoded bundle.
+/// All three inputs are hex. Publishers sign the ASCII domain string and the lowercase digest.
+pub fn verify_release(sha256: &str, public_key: &str, signature: &str) -> bool {
+    use ed25519_dalek::{Signature, VerifyingKey};
+
+    if hex_bytes::<32>(sha256).is_none() {
+        return false;
+    }
+    let (Some(key), Some(signature)) = (hex_bytes::<32>(public_key), hex_bytes::<64>(signature)) else { return false };
+    let Ok(key) = VerifyingKey::from_bytes(&key) else { return false };
+    let message = format!("lantern-fig-plugin-release-v1\n{}", sha256.to_ascii_lowercase());
+    key.verify_strict(message.as_bytes(), &Signature::from_bytes(&signature)).is_ok()
+}
+
+fn hex_bytes<const N: usize>(value: &str) -> Option<[u8; N]> {
+    if value.len() != 2 * N {
+        return None;
+    }
+    let mut result = [0; N];
+    for (byte, pair) in result.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+        let high = char::from(pair[0]).to_digit(16)?;
+        let low = char::from(pair[1]).to_digit(16)?;
+        *byte = (high * 16 + low) as u8;
+    }
+    Some(result)
+}
+
+#[cfg(test)]
+mod signing_tests {
+    use ed25519_dalek::{Signer, SigningKey};
+
+    use super::{sha256_hex, verify_release};
+
+    #[test]
+    fn a_release_signature_binds_the_entire_bundle_to_the_trusted_key() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let digest = sha256_hex(b"bundle");
+        let public = hex(key.verifying_key().as_bytes());
+        let signature = hex(&key.sign(format!("lantern-fig-plugin-release-v1\n{digest}").as_bytes()).to_bytes());
+        assert!(verify_release(&digest, &public, &signature));
+        assert!(!verify_release(&sha256_hex(b"changed bundle"), &public, &signature));
+        assert!(!verify_release(&digest, &hex(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes()), &signature));
+        assert!(!verify_release(&digest, &public, "malformed"));
+    }
+}

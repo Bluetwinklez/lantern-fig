@@ -956,6 +956,9 @@ pub fn join_status(app: &FigApp, ui: &mut Ui, t: &Tokens, session: SessionId) {
 /// Why a live session failed, in the UI language when it is a reason the UI knows (the transport's
 /// English otherwise).
 pub(crate) fn failure_text(reason: &str) -> Cow<'_, str> {
+    if reason == lantern_fig_engine::live::CONTENT_ONLY {
+        return Cow::Borrowed(tr("Content Editor links can change text and replace existing image fills"));
+    }
     let mb = TOO_LARGE_TO_JOIN.split_once("{mb}").and_then(|(before, after)| reason.strip_prefix(before)?.strip_suffix(after));
     mb.map_or(Cow::Borrowed(reason), |mb| Cow::Owned(trf(TOO_LARGE_TO_JOIN, &[("mb", &mb)])))
 }
@@ -1216,6 +1219,7 @@ fn share_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens, share: &Share) {
         (true, Access::View) => tr("Anyone with this code can look at the file, not change it."),
         (true, Access::Comment) => tr("Anyone with this code can look at the file and comment on it, not change it."),
         (true, Access::Edit) => tr("Anyone with this code can edit the file."),
+        (true, Access::Content) => tr("Content Editor links can change text and replace existing image fills"),
         (false, Access::View) => tr("Anyone on your network with this code can look at the file, not change it, while this app stays open."),
         (false, _) => tr("Anyone on your network with this code can edit the file, while this app stays open."),
     };
@@ -1263,6 +1267,7 @@ fn guest_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     let (what, note) = match live.info.as_ref().map_or(Access::Edit, |i| i.access) {
         Access::Edit => (tr_noop("Can edit"), UNDO_NOTE),
         Access::Comment => (tr_noop("Can comment"), COMMENT_NOTE),
+        Access::Content => (tr_noop("Content Editor"), tr_noop("Content Editor links can change text and replace existing image fills")),
         Access::View => (tr_noop("View only"), VIEW_NOTE),
     };
     if let Some(i) = live.info.as_ref() {

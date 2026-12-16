@@ -250,7 +250,7 @@ impl Session {
         let Some((bdoc, _, _, uid)) = before else { return Ok(()) };
         let Some(ds) = self.docs.iter().find(|d| d.uid == *uid) else { return Ok(()) };
         match self.live_read_only(*uid) {
-            Some(why) if !Arc::ptr_eq(&ds.doc, bdoc) && !self.live_comment_edit(*uid, &ds.doc) => {
+            Some(why) if !Arc::ptr_eq(&ds.doc, bdoc) && !self.live_limited_edit(*uid, &ds.doc) => {
                 Err(EngineError::Disabled(id.to_string(), why.into()))
             }
             _ => Ok(()),
@@ -282,6 +282,10 @@ impl Session {
     /// auto layout…).
     fn normalize_edit(&mut self, spec: &CommandSpec, before: &Option<(Arc<Document>, Vec<NodeId>, NodeId, u64)>, result: &mut Value) {
         let Some((bdoc, _, _, uid)) = before else { return };
+        // Limited edits keep stored layout, style links and instance overrides intact.
+        if self.live_content_editor(*uid) {
+            return;
+        }
         let deletes = spec.id == "edit.delete" || (spec.id == "edit.repeat" && self.last_command.as_ref().is_some_and(|(id, _)| id == "edit.delete"));
         let Some(ds) = self.docs.iter_mut().find(|d| d.uid == *uid) else { return };
         // Saving may adopt the chosen filename as the document title, and exiting a version
