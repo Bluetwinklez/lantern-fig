@@ -26,6 +26,7 @@ pub mod fig;
 pub mod image_store;
 pub mod jpeg;
 pub mod library;
+pub mod lottie;
 mod movie;
 #[cfg_attr(target_arch = "wasm32", path = "penpot_web.rs")]
 pub mod penpot;

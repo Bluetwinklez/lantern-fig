@@ -144,7 +144,7 @@ fn setting_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], i: usize, e: &Expo
             .width(216.0)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                if let Some(mut params) = advanced_options(ui, e, text, file) {
+                if let Some(mut params) = advanced_options(ui, i, e, text, file) {
                     params["ids"] = json!(ids);
                     params["index"] = json!(i);
                     app.run("export.update", params);
@@ -180,7 +180,7 @@ const VD_COMPAT: [(VdCompat, &str); 3] =
 /// text, the id attribute and simplified strokes; for XML (Android Vector Drawable) the id attribute
 /// (as `android:name`) and the compatibility mode; for PNG, JPG and WebP the color profile (`file`
 /// is the document's). Returns the changed option as command params.
-fn advanced_options(ui: &mut Ui, e: &ExportSetting, text: bool, file: ColorProfile) -> Option<Value> {
+fn advanced_options(ui: &mut Ui, i: usize, e: &ExportSetting, text: bool, file: ColorProfile) -> Option<Value> {
     let mut out = None;
     let mut option = |ui: &mut Ui, key: &str, on: bool, label: &str| {
         if widgets::checkbox(ui, on, label) {
@@ -206,6 +206,27 @@ fn advanced_options(ui: &mut Ui, e: &ExportSetting, text: bool, file: ColorProfi
                 out = Some(json!({"vdCompat": mode.key()}));
             }
         }
+    }
+    if e.format == ExportFormat::Jpg {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            widgets::label(ui, tr("Quality"), Tokens::get(ui.ctx()).text_secondary);
+            let w = (ui.available_width() - 4.0).max(56.0);
+            if let Some(widgets::FieldEdit::Set(v) | widgets::FieldEdit::Scrub(v, true)) = widgets::number_field(
+                ui,
+                Id::unique(("export_jpg_quality", i)),
+                widgets::Lead::Named(tr("Quality")),
+                Some(f64::from(e.quality)),
+                "%",
+                w,
+                1.0,
+            ) {
+                let q = v.round().clamp(1.0, 100.0) as u8;
+                if q != e.quality {
+                    out = Some(json!({"quality": q}));
+                }
+            }
+        });
     }
     if e.format.is_raster() {
         ui.add_space(4.0);

@@ -403,10 +403,11 @@ pub fn list_indent(s: &mut Session, out: bool) -> Result<bool> {
     Ok(text_of(s, id)? != before)
 }
 
-/// Whether Tab in text layer `id` moves between text layers: not in a board object's text (a
-/// sticky's note, a table cell, a code block) or a widget's field, where it types as before.
+/// Whether Tab in text layer `id` moves between text layers: in a design-file table cell or
+/// outside a board object / widget field (board objects keep typing Tab as before).
 fn tabs_between_texts(doc: &Document, id: NodeId) -> bool {
-    !in_board_object(doc, id) && crate::widgets::field_of(doc, id).is_none()
+    ((!crate::board::is_board(doc) && crate::board_table::in_table(doc, id)) || !in_board_object(doc, id))
+        && crate::widgets::field_of(doc, id).is_none()
 }
 
 fn in_board_object(doc: &Document, id: NodeId) -> bool {
@@ -414,10 +415,11 @@ fn in_board_object(doc: &Document, id: NodeId) -> bool {
 }
 
 /// Tab (Shift+Tab: `back`) while editing text layer `from`: editing it ends as Escape ends it, and
-/// the next (previous) text layer in reading order is edited with all of its text selected. At the
-/// last (first) one nothing happens.
+/// the next (previous) text layer in reading order (or visible table cell order) is edited with all
+/// of its text selected. At the last (first) one nothing happens.
 fn tab_to_next_text(s: &mut Session, from: NodeId, back: bool) -> Result<()> {
-    let order = reading_order(s.doc()?, tab_stops(s.doc()?, from));
+    let doc = s.doc()?;
+    let order = crate::board_table::cell_tab_order(doc, from).unwrap_or_else(|| reading_order(doc, tab_stops(doc, from)));
     let Some(at) = order.iter().position(|t| *t == from) else { return Ok(()) };
     let next = if back { at.checked_sub(1).and_then(|i| order.get(i)) } else { order.get(at + 1) };
     let Some(&next) = next else { return Ok(()) };

@@ -205,3 +205,125 @@ fn damaged_and_hostile_files_fail_cleanly() {
     assert!(warnings.iter().any(|w| w.contains("anything but shapes")), "{warnings:?}");
     assert!(doc.nodes().any(|n| n.is_mask), "the clip path's own shape still clips");
 }
+
+#[test]
+fn radial_gradients_import_with_handles_and_stops() {
+    let layers = json!([
+        {"type": "shape", "name": "Glow", "transform": at(10.0, 20.0),
+         "style": {"fill": {"type": "gradient", "gradient": {"cx": 0.5, "cy": 0.5, "r": 0.4, "ref": "rg1"}}},
+         "shape": {"type": "rect", "x": 0, "y": 0, "width": 100, "height": 100}}
+    ]);
+    let resources = json!({
+        "gradients": {"rg1": {"type": "radial", "stops": [
+            {"offset": 0, "color": {"mode": "RGB", "value": {"r": 255, "g": 255, "b": 0}}},
+            {"offset": 1, "color": {"mode": "RGB", "value": {"r": 255, "g": 0, "b": 0}}}
+        ]}}
+    });
+    let (doc, warnings) = import(&one_board(0.0, 0.0, layers, resources), "Radial").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let glow = named(&doc, "Glow");
+    let lantern_fig_doc::color::PaintKind::Gradient(g) = &glow.fills[0].kind else { panic!("expected gradient") };
+    assert_eq!(g.kind, lantern_fig_doc::color::GradientKind::Radial);
+    assert_eq!(g.stops.len(), 2);
+    assert!((g.from.0 - 0.5).abs() < 1e-6 && (g.from.1 - 0.5).abs() < 1e-6);
+    assert!((g.to.0 - 0.9).abs() < 1e-6 && (g.to.1 - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn symbols_states_and_instances_link_across_layers() {
+    let layers = json!([
+        {"type": "group", "name": "Button", "id": "btn-master", "transform": at(10.0, 10.0),
+         "meta": {"ux": {
+             "master": true,
+             "symbolId": "sym-btn",
+             "states": [
+                 {"id": "st-hover", "name": "Hover", "group": {"children": [
+                     {"type": "shape", "name": "BgHover", "transform": at(0.0, 0.0), "style": {"fill": solid(20, 120, 240)},
+                      "shape": {"type": "rect", "x": 0, "y": 0, "width": 120, "height": 40}}
+                 ]}}
+             ]
+         }},
+         "group": {"children": [
+             {"type": "shape", "name": "Bg", "transform": at(0.0, 0.0), "style": {"fill": solid(0, 100, 200)},
+              "shape": {"type": "rect", "x": 0, "y": 0, "width": 120, "height": 40}}
+         ]}},
+        {"type": "syncRef", "name": "ButtonDefault", "transform": at(10.0, 80.0),
+         "syncSourceGuid": "sym-btn",
+         "group": {"children": [
+             {"type": "shape", "name": "Bg", "transform": at(0.0, 0.0), "style": {"fill": solid(0, 100, 200)},
+              "shape": {"type": "rect", "x": 0, "y": 0, "width": 120, "height": 40}}
+         ]}},
+        {"type": "syncRef", "name": "ButtonHover", "transform": at(150.0, 80.0),
+         "syncSourceGuid": "sym-btn",
+         "meta": {"ux": {"stateId": "st-hover"}},
+         "group": {"children": [
+             {"type": "shape", "name": "BgHover", "transform": at(0.0, 0.0), "style": {"fill": solid(20, 120, 240)},
+              "shape": {"type": "rect", "x": 0, "y": 0, "width": 120, "height": 40}}
+         ]}}
+    ]);
+    let (doc, warnings) = import(&one_board(0.0, 0.0, layers, json!({})), "Components").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let set = named(&doc, "Button");
+    assert!(matches!(set.kind, NodeKind::ComponentSet { .. }), "master with states becomes a component set");
+    let def_comp = named(&doc, "State=Default");
+    let hover_comp = named(&doc, "State=Hover");
+    assert!(matches!(def_comp.kind, NodeKind::Component { .. }));
+    assert!(matches!(hover_comp.kind, NodeKind::Component { .. }));
+    let NodeKind::Instance { component: c_def, .. } = named(&doc, "ButtonDefault").kind else { panic!("expected default instance") };
+    let NodeKind::Instance { component: c_hov, .. } = named(&doc, "ButtonHover").kind else { panic!("expected hover instance") };
+    assert_eq!(c_def, def_comp.id);
+    assert_eq!(c_hov, hover_comp.id);
+}
+
+#[test]
+fn interactions_json_links_prototype_artboards_and_start_flow() {
+    let manifest = json!({"children": [{"path": "artwork", "children": [
+        {"path": "pasteboard"},
+        {"path": "artboard-a", "id": "ab-home", "name": "Home", "uxdesign#bounds": {"x": 0, "y": 0, "width": 300, "height": 200}},
+        {"path": "artboard-b", "id": "ab-detail", "name": "Detail", "uxdesign#bounds": {"x": 400, "y": 0, "width": 300, "height": 200}}
+    ]}]});
+    let board_a = json!({"children": [{"type": "artboard", "artboard": {"children": [
+        {"type": "shape", "id": "cta-1", "name": "CTA", "transform": at(20.0, 20.0), "style": {"fill": solid(0, 120, 255)},
+         "shape": {"type": "rect", "x": 0, "y": 0, "width": 100, "height": 40}}
+    ]}}]});
+    let board_b = json!({"children": [{"type": "artboard", "artboard": {"children": [
+        {"type": "shape", "id": "back-1", "name": "BackBtn", "transform": at(420.0, 20.0), "style": {"fill": solid(80, 80, 80)},
+         "shape": {"type": "rect", "x": 0, "y": 0, "width": 60, "height": 30}}
+    ]}}]});
+    let interactions = json!({
+        "startArtboardId": "ab-home",
+        "interactions": {
+            "cta-1": [{
+                "trigger": {"type": "tap"},
+                "actions": [{"type": "goToArtboard", "destination": "ab-detail",
+                             "transition": {"type": "autoAnimate", "duration": 0.4, "easing": "ease-in-out"}}]
+            }],
+            "back-1": [{
+                "trigger": {"type": "tap"},
+                "actions": [{"type": "goBack"}]
+            }]
+        }
+    });
+    let bytes = archive(&[
+        ("manifest", manifest),
+        ("artwork/pasteboard/graphics/graphicContent.agc", json!({"children": []})),
+        ("artwork/artboard-a/graphics/graphicContent.agc", board_a),
+        ("artwork/artboard-b/graphics/graphicContent.agc", board_b),
+        ("interactions/interactions.json", interactions),
+    ]);
+    let (doc, warnings) = import(&bytes, "Proto").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let detail = named(&doc, "Detail");
+    let cta = named(&doc, "CTA");
+    assert_eq!(cta.interactions.len(), 1);
+    assert_eq!(cta.interactions[0].trigger, lantern_fig_doc::proto::Trigger::OnClick);
+    assert_eq!(cta.interactions[0].transition, lantern_fig_doc::proto::Transition::SmartAnimate);
+    assert_eq!(cta.interactions[0].duration_ms, 400);
+    assert!(matches!(cta.interactions[0].actions.as_slice(), [lantern_fig_doc::proto::Action::Navigate { dest, .. }] if *dest == detail.id));
+    let back = named(&doc, "BackBtn");
+    assert!(matches!(back.interactions.as_slice(), [ix] if matches!(ix.actions.as_slice(), [lantern_fig_doc::proto::Action::Back])));
+    let page = doc.node(doc.first_page()).unwrap();
+    let NodeKind::Page { flows, .. } = &page.kind else { panic!("expected page") };
+    assert_eq!(flows.len(), 1);
+    assert_eq!(flows[0].start, named(&doc, "Home").id);
+}

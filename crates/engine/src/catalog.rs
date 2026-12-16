@@ -308,6 +308,7 @@ pub static MENU: &[MenuItem] = &[
     m!("Tools", "Annotation", "tool.annotation"),
     m!("Tools", "Shape builder", "tool.shapeBuilder"),
     m!("Tools", "Actions", "app.actions"),
+    m!("Object", "Insert table", "table.create"),
 ];
 
 /// Items that are real commands (not separators).
@@ -317,7 +318,7 @@ pub fn items() -> impl Iterator<Item = &'static MenuItem> {
 
 /// Items the parity count leaves out (as it does the `collab.` ones): Lantern Fig's own, and the
 /// navigation bar's auto-hide, whose place in the reference menu isn't recorded here.
-const OWN: [&str; 12] = [
+const OWN: [&str; 13] = [
     "edit.duplicateAsInstances",
     "file.exportPrototypeHtml",
     "file.newFromTemplate",
@@ -330,6 +331,7 @@ const OWN: [&str; 12] = [
     "text.directionAuto",
     "view.autoHideNavBar",
     "pref.liveDrag",
+    "table.create",
 ];
 
 /// Coverage: (implemented, total, missing ids). `extra` lists ids implemented by the UI layer.

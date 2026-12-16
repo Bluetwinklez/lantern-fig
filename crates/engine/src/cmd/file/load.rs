@@ -143,6 +143,10 @@ fn load_any(
             font_notes.append(&mut notes); // Show missing-font details first in the UI toast.
             Ok((lantern_fig_format::Loaded { issues: font_notes, ..doc.into() }, true, false))
         }
+        "lottie" => {
+            let (doc, notes) = lantern_fig_format::lottie::import(bytes, &file_stem(name_hint)).map_err(|e| EngineError::Other(e.to_string()))?;
+            Ok((lantern_fig_format::Loaded { issues: notes, ..doc.into() }, true, false))
+        }
         "xd" => {
             let (mut doc, notes) = lantern_fig_format::xd::import(bytes, &file_stem(name_hint)).map_err(|e| EngineError::Other(e.to_string()))?;
             // Measuring the text needs the installed fonts known first.
@@ -175,6 +179,10 @@ fn load_any(
                 installed_fonts_first();
                 optical_size_follows_text_size(&mut doc);
                 return Ok((lantern_fig_format::Loaded { issues: warnings, ..doc.into() }, true, false));
+            }
+            if let Some(r) = lantern_fig_format::lottie::try_import(bytes, &file_stem(name_hint)) {
+                let (doc, notes) = r.map_err(|e| EngineError::Other(e.to_string()))?;
+                return Ok((lantern_fig_format::Loaded { issues: notes, ..doc.into() }, true, false));
             }
             let mut loaded = lantern_fig_format::load_bytes_with_versions(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
             // Older files saved an untouched default title even after the user chose a filename.
