@@ -431,8 +431,11 @@ impl Manifest {
         for l in libs {
             crate::bundle::check_asset_name(l)
                 .ok()
-                .filter(|()| l.to_ascii_lowercase().ends_with(".figcraft"))
-                .ok_or_else(|| format!("`{}` in `permissions.libraries` isn't a .figcraft file name of the plugin's assets", truncate(l)))?;
+                .filter(|()| {
+                    let name = l.to_ascii_lowercase();
+                    name.ends_with(".lfig") || name.ends_with(".figcraft")
+                })
+                .ok_or_else(|| format!("`{}` in `permissions.libraries` isn't a .lfig or .figcraft file name of the plugin's assets", truncate(l)))?;
         }
         match first_duplicate(libs.iter().map(String::as_str)) {
             Some(dup) => Err(format!("`{}` is in `permissions.libraries` twice", truncate(dup))),

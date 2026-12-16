@@ -74,8 +74,11 @@
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Lantern Fig" Description="Lantern Fig interface design and prototyping" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="LanternFigIcon.exe" IconIndex="0" />
         </File>
 
-        <!-- .figcraft: Lantern Fig's own format; Lantern Fig is its default app. -->
+        <!-- Lantern Fig is the default handler for both native extensions. -->
         <ProgId Id="LanternFig.Document" Description="Lantern Fig Document" Icon="LanternFigExe" IconIndex="0">
+          <Extension Id="lfig" ContentType="application/x-lantern-fig">
+            <Verb Id="open" Command="Open" TargetFile="LanternFigExe" Argument="&quot;%1&quot;" />
+          </Extension>
           <Extension Id="figcraft" ContentType="application/x-figcraft">
             <Verb Id="open" Command="Open" TargetFile="LanternFigExe" Argument="&quot;%1&quot;" />
           </Extension>
@@ -100,6 +103,7 @@
         <!-- "Open with" app list and the Run dialog (Win+R "lantern-fig"). -->
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-fig.exe" Name="FriendlyAppName" Value="Lantern Fig" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-fig.exe\shell\open\command" Value="&quot;[#LanternFigExe]&quot; &quot;%1&quot;" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-fig.exe\SupportedTypes" Name=".lfig" Value="" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-fig.exe\SupportedTypes" Name=".figcraft" Value="" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-fig.exe\SupportedTypes" Name=".svg" Value="" Type="string" />
         <RegistryValue Root="HKMU" Key="Software\Classes\Applications\lantern-fig.exe\SupportedTypes" Name=".png" Value="" Type="string" />

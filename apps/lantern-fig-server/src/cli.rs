@@ -31,7 +31,7 @@ Usage:
   lantern-fig-server check                          check the settings (after editing the --config file)
   lantern-fig-server healthcheck                    exit 0 if the server on the listen address answers /healthz
   lantern-fig-server files [list] [--sort size|age|idle]  the files kept (biggest, oldest or longest unopened first)
-  lantern-fig-server files add PATH [--name TEXT]   publish a .figcraft file (prints its id and an edit and a view link)
+  lantern-fig-server files add PATH [--name TEXT]   publish a .lfig file (prints its id and an edit and a view link)
   lantern-fig-server files remove FILE              remove a file and its links for good
   lantern-fig-server links list FILE                a file's share links
   lantern-fig-server links create FILE --access edit|comment|view [--label TEXT]

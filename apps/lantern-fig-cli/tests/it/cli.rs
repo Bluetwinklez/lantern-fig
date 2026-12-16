@@ -37,7 +37,7 @@ fn penpot_import_notes_reach_convert_export_and_render() {
     });
     let input = d.join("source.penpot");
     std::fs::write(&input, lantern_fig_format::penpot::export(&doc).unwrap().0).unwrap();
-    for (command, name) in [("convert", "out.figcraft"), ("export", "out.svg"), ("render", "out.png")] {
+    for (command, name) in [("convert", "out.lfig"), ("export", "out.svg"), ("render", "out.png")] {
         let mut cmd = bin();
         cmd.arg(command).arg(&input);
         if command != "convert" {

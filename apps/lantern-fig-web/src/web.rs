@@ -550,7 +550,11 @@ fn download(name: &str, bytes: &[u8]) -> Result<(), wasm_bindgen::JsValue> {
     let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
     let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &{
         let o = web_sys::BlobPropertyBag::new();
-        o.set_type("application/octet-stream");
+        let native = std::path::Path::new(name)
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(lantern_fig_format::is_native_extension);
+        o.set_type(if native { lantern_fig_format::MIME_TYPE } else { "application/octet-stream" });
         o
     })?;
     let url = web_sys::Url::create_object_url_with_blob(&blob)?;

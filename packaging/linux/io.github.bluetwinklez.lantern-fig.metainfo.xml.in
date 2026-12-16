@@ -74,7 +74,7 @@
   </supports>
   <provides>
     <binary>lantern-fig</binary>
-    <mediatype>application/x-figcraft</mediatype>
+    <mediatype>application/x-lantern-fig</mediatype>
     <mediatype>application/x-sketch</mediatype>
     <mediatype>application/x-fig-design</mediatype>
     <mediatype>application/x-jam-board</mediatype>

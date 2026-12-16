@@ -94,6 +94,12 @@
     [
       "-1",
       "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
+      ".lfig",
+      ""
+    ],
+    [
+      "-1",
+      "Software\\Classes\\Applications\\lantern-fig.exe\\SupportedTypes",
       ".figcraft",
       ""
     ],

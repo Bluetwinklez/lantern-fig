@@ -166,13 +166,16 @@ fn files_on_disk_by_kind() {
     let folder = d.join("folder.figcraft");
     std::fs::create_dir_all(&folder).unwrap();
     assert_eq!(file_thumbnail(&folder, 640), None);
-    let kinds: Vec<FileKind> = ["a.figcraft", "a.FIG", "a.Sketch", "a.svg", "a.jpeg", "a.webp", "a.txt", "noext"]
+    let kinds: Vec<FileKind> = ["a.LFIG", "a.figcraft", "a.FIG", "a.Sketch", "a.svg", "a.jpeg", "a.webp", "a.txt", "noext"]
         .iter()
         .map(|p| FileKind::of(std::path::Path::new(p)))
         .collect();
     assert_eq!(
         kinds,
-        [FileKind::LanternFig, FileKind::Fig, FileKind::Sketch, FileKind::Svg, FileKind::Image, FileKind::Image, FileKind::Other, FileKind::Other]
+        [
+            FileKind::LanternFig, FileKind::LanternFig, FileKind::Fig, FileKind::Sketch, FileKind::Svg, FileKind::Image, FileKind::Image,
+            FileKind::Other, FileKind::Other,
+        ]
     );
 }
 

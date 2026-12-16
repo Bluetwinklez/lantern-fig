@@ -170,7 +170,7 @@ fn prepare_open_path(path: String, variables: Option<&Value>, higher: bool) -> R
     crate::file_access::allow(&path, crate::file_access::Access::Read)?;
     let on_disk = crate::library::stat(&path).ok();
     let (loaded, rest, retryable) = load_path_with_budget(&path, variables, higher)?;
-    let native = !rest && matches!(ext(&path).as_str(), "figcraft" | "json");
+    let native = !rest && matches!(ext(&path).as_str(), lantern_fig_format::EXTENSION | lantern_fig_format::LEGACY_EXTENSION | "json");
     let warnings = rest || matches!(ext(&path).as_str(), "svg" | "penpot");
     let message = ((native || warnings) && !loaded.issues.is_empty()).then(|| match loaded.issues.as_slice() {
         [one] => format!("{}: {one}", file_stem(&path)),
@@ -476,7 +476,7 @@ pub(super) fn import(s: &mut Session, p: &Value) -> Result<Value> {
             }
             Ok(out)
         }
-        "figcraft" | "json" | "fig" | "jam" | "sketch" | "penpot" | "xd" => {
+        lantern_fig_format::EXTENSION | lantern_fig_format::LEGACY_EXTENSION | "json" | "fig" | "jam" | "sketch" | "penpot" | "xd" => {
             let resolver = path.as_deref().map(rest_images);
             let images: lantern_fig_format::rest::ImageResolver = match &resolver {
                 Some(r) => r,

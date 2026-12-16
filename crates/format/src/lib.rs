@@ -1,5 +1,5 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-//! The native `.figcraft` format.
+//! The native `.lfig` format, also readable under the legacy `.figcraft` extension.
 //!
 //! A zip archive holding `document.json` (the [`Document`] as JSON, with a `format`/`version`
 //! header; layer fields at their default values are left out and read back as those defaults,
@@ -67,11 +67,21 @@ use serde_json::json;
 use sha2::Digest;
 
 pub use lantern_lantern_fig_format::{
-    BRANCH_INDEX, BranchEntry as NativeBranchEntry, BranchIndex as NativeBranchIndex, BranchState as NativeBranchState, DOCUMENT_RATIO, EXTENSION,
-    FORMAT, FormatError, IMAGE_BUDGET, ImageBudget, MAX_BRANCHES, MAX_DOCUMENT, MAX_MEMBER, MAX_UNPACKED, MAX_VERSION_BYTES, MAX_VERSION_DESCRIPTION,
+    BRANCH_INDEX, BranchEntry as NativeBranchEntry, BranchIndex as NativeBranchIndex, BranchState as NativeBranchState, DOCUMENT_RATIO,
+    FormatError, IMAGE_BUDGET, ImageBudget, MAX_BRANCHES, MAX_DOCUMENT, MAX_MEMBER, MAX_UNPACKED, MAX_VERSION_BYTES, MAX_VERSION_DESCRIPTION,
     MAX_VERSION_INDEX, MAX_VERSION_NAME, MAX_VERSIONS, ReadBudget, VERSION, VersionEntry as NativeVersionEntry, VersionIndex as NativeVersionIndex,
     clip, document_limit, is_valid_version_id,
 };
+/// The canonical extension for native documents and published libraries.
+pub const EXTENSION: &str = "lfig";
+pub const LEGACY_EXTENSION: &str = "figcraft";
+pub const FORMAT: &str = "lantern-fig";
+pub const MIME_TYPE: &str = "application/x-lantern-fig";
+
+pub fn is_native_extension(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case(EXTENSION) || ext.eq_ignore_ascii_case(LEGACY_EXTENSION)
+}
+
 #[cfg(test)]
 const JSON_LEVEL: i64 = 3;
 /// The export warning for colour calculations that resolve to nothing (an operand missing, or more
@@ -492,19 +502,16 @@ impl<S: serde::ser::SerializeStructVariant> serde::ser::SerializeStructVariant f
 /// Serialize the document (without images) to the JSON value stored in `document.json`.
 /// NaN and infinite numbers are written as `0`.
 pub fn to_json(doc: &Document) -> Result<Value, FormatError> {
-    {
-        let compact = compact::CompactDocument::new(doc);
-        let mut bytes = Vec::new();
-        lantern_lantern_fig_format::write_document_json(&FiniteValue(&compact), &native_image_index(doc), &mut bytes).map_err(io_err)?;
-        serde_json::from_slice(&bytes).map_err(io_err)
-    }
+    let mut bytes = Vec::new();
+    write_json(doc, &mut bytes)?;
+    serde_json::from_slice(&bytes).map_err(io_err)
 }
 
 /// Write the document (without images) as `document.json` content to `w`.
 /// NaN and infinite numbers are written as `0`.
 pub fn write_json(doc: &Document, w: impl Write) -> Result<(), FormatError> {
     let compact = compact::CompactDocument::new(doc);
-    lantern_lantern_fig_format::write_document_json(&FiniteValue(&compact), &native_image_index(doc), w).map_err(io_err)
+    version_store::write_document_json(w, doc, &compact)
 }
 
 /// Parse `document.json` content.
@@ -546,17 +553,17 @@ pub fn zip_files<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Re
     .map_err(io_err)
 }
 
-/// Write a `.figcraft` archive to bytes.
+/// Write a `.lfig` archive to bytes.
 pub fn save_bytes(doc: &Document, thumbnail_png: Option<&[u8]>) -> Result<Vec<u8>, FormatError> {
     save_bytes_with_versions(doc, thumbnail_png, &[])
 }
 
-/// Write a `.figcraft` archive with a version history (oldest first) to bytes.
+/// Write a `.lfig` archive with a version history (oldest first) to bytes.
 pub fn save_bytes_with_versions(doc: &Document, thumbnail_png: Option<&[u8]>, versions: &[Version]) -> Result<Vec<u8>, FormatError> {
     save_bytes_with_history(doc, thumbnail_png, versions, &[])
 }
 
-/// Write a `.figcraft` archive with a version history (oldest first) and branches to bytes.
+/// Write a `.lfig` archive with a version history (oldest first) and branches to bytes.
 pub fn save_bytes_with_history(
     doc: &Document,
     thumbnail_png: Option<&[u8]>,
@@ -568,7 +575,7 @@ pub fn save_bytes_with_history(
     Ok(z.finish().map_err(io_err)?.into_inner())
 }
 
-/// Read a `.figcraft` archive (or bare JSON) from bytes. Returns the document and any repairs made.
+/// Read a native archive (or bare JSON) from bytes. Returns the document and any repairs made.
 pub fn load_bytes(bytes: &[u8]) -> Result<(Document, Vec<String>), FormatError> {
     load_bytes_with_versions(bytes).map(|l| (l.doc, l.issues))
 }
@@ -591,7 +598,7 @@ pub(crate) fn read_member<R: Read + std::io::Seek>(z: &mut zip::ZipArchive<R>, n
 /// The remaining archive-wide expansion budget while the app maps native records.
 pub(crate) type Unpacked = ReadBudget;
 
-/// Read a `.figcraft` archive (or bare JSON) with its version history.
+/// Read a native archive (or bare JSON) with its version history.
 pub fn load_bytes_with_versions(bytes: &[u8]) -> Result<Loaded, FormatError> {
     load_within(bytes, IMAGE_BUDGET)
 }
@@ -1042,7 +1049,7 @@ impl lantern_lantern_fig_format::NativeArchive for LocalZipArchive {
     }
 }
 
-/// Whether `file` is a native `.figcraft` ZIP archive (contains `document.json` and is not a
+/// Whether `file` is a native ZIP archive (contains `document.json` and is not a
 /// `.fig` or `.sketch` ZIP). Rewinds `file` to the start before returning.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn is_native_archive_file(file: &mut std::fs::File) -> Result<bool, FormatError> {
@@ -1061,7 +1068,7 @@ pub fn is_native_archive_file(file: &mut std::fs::File) -> Result<bool, FormatEr
     Ok(is_native)
 }
 
-/// Read a `.figcraft` file from disk, indexing all `images/` members lazily through a bounded
+/// Read a native file from disk, indexing all `images/` members lazily through a bounded
 /// encoded-byte LRU cache so archives with >4 GiB of images open without dropping images or
 /// loading them all into memory (#1313).
 #[cfg(not(target_arch = "wasm32"))]
@@ -1327,9 +1334,12 @@ mod tests {
         assert_eq!(back.name, "My file");
         assert_eq!(back.node_count(), d.node_count());
         assert!(back.images.contains_key(&hash));
-        // Bare JSON opens too.
-        let json = serde_json::to_vec(&to_json(&d).unwrap()).unwrap();
-        assert!(load_bytes(&json).is_ok());
+        // Both envelope IDs also open without the ZIP container.
+        let mut json = to_json(&d).unwrap();
+        assert_eq!(json["format"], "lantern-fig");
+        assert_eq!(load_bytes(&serde_json::to_vec(&json).unwrap()).unwrap().0.name, "My file");
+        json["format"] = serde_json::json!("figcraft");
+        assert_eq!(load_bytes(&serde_json::to_vec(&json).unwrap()).unwrap().0.name, "My file");
     }
 
     #[test]

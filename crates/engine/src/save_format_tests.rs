@@ -47,6 +47,53 @@ fn rect(s: &mut Session, name: &str) {
     s.execute("shape.rectangle", &json!({"name": name, "x": 10, "y": 20, "width": 30, "height": 40})).unwrap();
 }
 
+fn archive_format(bytes: &[u8]) -> Value {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let document: Value = serde_json::from_reader(archive.by_name("document.json").unwrap()).unwrap();
+    document["format"].clone()
+}
+
+#[test]
+fn legacy_native_file_saves_as_lfig_and_round_trips() {
+    let mut files = SaveFiles::new();
+    let legacy = files.path("Glass and vectors.figcraft");
+    let new = files.path("Glass and vectors.lfig");
+    let fixture = include_bytes!("../../../examples/glass-and-vectors.figcraft");
+    assert_eq!(archive_format(fixture), "figcraft");
+    std::fs::write(&legacy, fixture).unwrap();
+
+    let mut session = Session::empty();
+    session.execute("file.open", &json!({"path": legacy})).unwrap();
+    assert_eq!(session.ds().unwrap().path.as_deref(), legacy.to_str());
+    assert_eq!(session.ds().unwrap().doc.name, "Glass and vectors");
+    rect(&mut session, "Round-trip rectangle");
+
+    // The normal Save As path adds the canonical extension and keeps the source.
+    let saved = session.execute("file.saveAs", &json!({"path": new.with_extension("")})).unwrap();
+    assert_eq!(saved["path"].as_str(), new.to_str());
+    assert_eq!(std::fs::read(&legacy).unwrap().as_slice(), &fixture[..]);
+    assert_eq!(archive_format(&std::fs::read(&new).unwrap()), "lantern-fig");
+
+    let mut reopened = Session::empty();
+    reopened.execute("file.open", &json!({"path": new})).unwrap();
+    assert_eq!(reopened.ds().unwrap().path.as_deref(), new.to_str());
+    assert!(reopened.ds().unwrap().doc.nodes().any(|node| node.name == "Round-trip rectangle"));
+    assert_eq!(reopened.ds().unwrap().doc.node_count(), session.ds().unwrap().doc.node_count());
+    let download = reopened.execute("file.saveAs", &json!({"data": true})).unwrap();
+    assert_eq!(download["name"], "Glass and vectors.lfig");
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, download["data"].as_str().unwrap()).unwrap();
+    assert_eq!(archive_format(&bytes), "lantern-fig");
+
+    // In-place Save retains the legacy name, even when a canonical sibling already exists.
+    let sibling = std::fs::read(&new).unwrap();
+    reopened.execute("file.open", &json!({"path": legacy})).unwrap();
+    rect(&mut reopened, "Legacy edit");
+    let saved = reopened.execute("file.save", &json!({})).unwrap();
+    assert_eq!(saved["path"].as_str(), legacy.to_str());
+    assert_eq!(archive_format(&std::fs::read(&legacy).unwrap()), "lantern-fig");
+    assert_eq!(std::fs::read(&new).unwrap(), sibling);
+}
+
 fn assert_versions_unchanged(after: &[Version], before: &[Version]) {
     assert_eq!(after.len(), before.len());
     for (after, before) in after.iter().zip(before) {

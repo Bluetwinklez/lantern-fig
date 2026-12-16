@@ -300,10 +300,10 @@ fn check(command: &Command) -> CliResult<()> {
             return Err(CliError::Usage("--strict can't check --vd-compat ignore, which drops what it can't draw without saying so".into()));
         }
         Command::Convert(a) if a.strict && !files::save_reports_losses(&a.output) => {
-            return unchecked(&format!("OUT {}", a.output), ".fig, .penpot and .figcraft output");
+            return unchecked(&format!("OUT {}", a.output), ".fig, .penpot and .lfig output");
         }
         Command::Run(a) if a.strict && !a.out.as_deref().is_some_and(files::save_reports_losses) => {
-            return unchecked(&format!("--out {}", a.out.as_deref().unwrap_or("")), ".fig, .penpot and .figcraft output");
+            return unchecked(&format!("--out {}", a.out.as_deref().unwrap_or("")), ".fig, .penpot and .lfig output");
         }
         _ => {}
     }

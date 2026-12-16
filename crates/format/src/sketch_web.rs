@@ -10,5 +10,5 @@ pub use crate::sketch_api::{FontLookup, import, try_import, try_import_with_font
 
 /// Sketch imports require the desktop converter, regardless of available fonts.
 pub fn import_with_fonts(_bytes: &[u8], _name: &str, _fonts: Option<FontLookup>) -> Result<(Document, Vec<String>), FormatError> {
-    Err(FormatError::Corrupt("Sketch import requires the desktop app; save as .figcraft there to open the document in the browser".into()))
+    Err(FormatError::Corrupt("Sketch import requires the desktop app; save as .lfig there to open the document in the browser".into()))
 }

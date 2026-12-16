@@ -15,17 +15,17 @@ impl FigApp {
             return;
         }
         let Ok(name) = self.session.doc().map(|d| d.name.clone()) else { return };
-        self.pick_save(i18n::tr("Save as"), &format!("{name}.figcraft"), &["figcraft", "fig"], |app, mut p| {
+        self.pick_save(i18n::tr("Save as"), &format!("{name}.lfig"), &["lfig", "fig"], |app, mut p| {
             if p.extension().is_none_or(OsStr::is_empty) {
-                if !p.set_extension("figcraft") {
-                    app.toast(i18n::tr("Use the .figcraft or .fig extension."));
+                if !p.set_extension("lfig") {
+                    app.toast(i18n::tr("Use the .lfig or .fig extension."));
                     return;
                 }
                 // This name wasn't confirmed by the system dialog: don't replace an existing file.
                 match p.try_exists() {
                     Ok(false) => {}
                     Ok(true) => {
-                        app.toast(i18n::tr("A .figcraft file with this name already exists. Choose its full name to confirm replacement."));
+                        app.toast(i18n::tr("A .lfig file with this name already exists. Choose its full name to confirm replacement."));
                         return;
                     }
                     Err(e) => {
@@ -33,8 +33,8 @@ impl FigApp {
                         return;
                     }
                 }
-            } else if !p.extension().and_then(OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("figcraft") || e.eq_ignore_ascii_case("fig")) {
-                app.toast(i18n::tr("Use the .figcraft or .fig extension."));
+            } else if !p.extension().and_then(OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("lfig") || e.eq_ignore_ascii_case("fig")) {
+                app.toast(i18n::tr("Use the .lfig or .fig extension."));
                 return;
             }
             app.save_to_picked_path(p.to_string_lossy().into_owned());
@@ -158,7 +158,7 @@ impl FigApp {
         let exts: &[&str] = if place {
             &["png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif"]
         } else {
-            &["penpot", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif", "figcraft", "fig", "jam", "sketch", "xd"]
+            &["penpot", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif", "lfig", "figcraft", "fig", "jam", "sketch", "xd"]
         };
         // Camera raw files place as the image they develop to; videos as a layer with a video fill.
         let exts: Vec<&str> =
@@ -380,7 +380,7 @@ impl FigApp {
     }
 }
 
-/// A `.figcraft` file name: the document format a Save writes (a `.fig` is an export copy).
+/// A native document file name: the document format a Save writes (a `.fig` is an export copy).
 fn is_document_file(name: &str) -> bool {
-    Path::new(name).extension().and_then(OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("figcraft"))
+    Path::new(name).extension().and_then(OsStr::to_str).is_some_and(lantern_fig_format::is_native_extension)
 }

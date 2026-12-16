@@ -13,7 +13,7 @@ use lantern_fig_doc::{PrintSettings, VdCompat};
 
 /// Lantern Fig without a window
 ///
-/// Files: .figcraft (native), .penpot (Penpot 2.x), .json (Lantern Fig or REST API file JSON), .fig
+/// Files: .lfig and .figcraft (native), .penpot (Penpot 2.x), .json (Lantern Fig or REST API file JSON), .fig
 /// (best effort; `info` lists what wasn't imported), .sketch (Sketch 48 or newer, best effort),
 /// .xd (Adobe XD, best effort),
 /// .svg, .png/.jpg/.webp/.gif/.bmp (open as an image layer), camera raw files such as .rw2, .cr2,
@@ -177,7 +177,7 @@ pub struct ScaleArg {
     pub scale: f64,
 }
 
-/// Convert by extension (.figcraft, .json, .svg, .png, .jpg, .webp, .pdf, .fig, .penpot)
+/// Convert by extension (.lfig, .json, .svg, .png, .jpg, .webp, .pdf, .fig, .penpot)
 #[derive(Args)]
 pub struct ConvertArgs {
     /// The document to read
@@ -190,7 +190,7 @@ pub struct ConvertArgs {
     #[arg(long)]
     pub in_place: bool,
     /// Write nothing and fail (exit 1, listing why) when OUT would leave out or change content.
-    /// For .fig and .penpot, which report what they can't hold, and .figcraft, which holds everything
+    /// For .fig and .penpot, which report what they can't hold, and .lfig, which holds everything
     #[arg(long)]
     pub strict: bool,
     #[command(flatten)]
@@ -234,7 +234,7 @@ pub struct RunArgs {
     #[arg(long, requires_all = ["input", "out"])]
     pub in_place: bool,
     /// Write nothing and fail (exit 1, listing why) when --out would leave out or change content.
-    /// For .fig and .penpot, which report what they can't hold, and .figcraft, which holds everything
+    /// For .fig and .penpot, which report what they can't hold, and .lfig, which holds everything
     #[arg(long, requires = "out")]
     pub strict: bool,
     #[command(flatten)]
@@ -319,7 +319,7 @@ pub enum ConnectCommand {
 /// Entries that don't fit (an unknown component, a bad template) are reported and skipped.
 #[derive(Args)]
 pub struct ConnectPublishArgs {
-    /// The design file (.figcraft), saved in place
+    /// The design file (.lfig or .figcraft), saved in place
     #[arg(value_name = "FILE")]
     pub file: String,
     /// The mappings

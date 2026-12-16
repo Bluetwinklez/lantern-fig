@@ -79,7 +79,7 @@ pub fn load_path(path: &str, variables: Option<&Value>) -> Result<(lantern_fig_f
 
 pub(super) fn load_path_with_budget(path: &str, variables: Option<&Value>, higher: bool) -> Result<(lantern_fig_format::Loaded, bool, bool)> {
     #[cfg(not(target_arch = "wasm32"))]
-    if ext(path) == "figcraft"
+    if lantern_fig_format::is_native_extension(&ext(path))
         && let Some(mut loaded) = crate::file_access::load_native_file(path, MAX_DOCUMENT_FILE)?
     {
         if loaded.doc.name.is_empty() || loaded.doc.name == "Untitled" {

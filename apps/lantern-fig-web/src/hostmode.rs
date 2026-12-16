@@ -4,13 +4,13 @@
 //! a handed-over file becomes the document's file. Which pages host the app is `lantern-web-host`'s.
 
 /// The file name used when an open request carries no usable one.
-pub const DEFAULT_OPEN_NAME: &str = "Untitled.figcraft";
+pub const DEFAULT_OPEN_NAME: &str = "Untitled.lfig";
 
 /// The extensions of files that can be a document's own file: the formats `file.save` and
-/// `file.saveAs` write (`file.open` opens both as native documents). A `.fig` file is an export
+/// `file.saveAs` write (`file.open` opens these as native documents). A `.fig` file is an export
 /// copy instead, and so is everything else the app hands over (rendered images, SVG, PDF,
 /// variables).
-const DOC_EXTS: &[&str] = &["figcraft", "json"];
+const DOC_EXTS: &[&str] = &["lfig", "figcraft", "json"];
 
 /// The suffix `variable.export`'s downloads carry: a `.json` that is a variables sidecar, not a
 /// document, so its extension alone can't tell the `saveAs` decision.
@@ -29,7 +29,7 @@ pub fn open_name(name: &str) -> String {
 /// Whether the file `name` becomes the document's own file when handed over (`saveAs: true`),
 /// given the file the host opened (`None`: the host never sent one). The rule:
 ///
-/// - A document file (`.figcraft` or `.json`, [`DOC_EXTS`]'s formats) under a name the host didn't
+/// - A document file (`.lfig`, `.figcraft` or `.json`, [`DOC_EXTS`]'s formats) under a name the host didn't
 ///   open — Save As, or a Save of a document the host never sent — is the document's new file:
 ///   `true`. Names compare without case.
 /// - A Save of the host's own file under its name is not: `false`.
@@ -70,9 +70,10 @@ mod tests {
 
     #[test]
     fn a_new_document_file_is_save_as() {
-        assert!(save_as("Poster 2.figcraft", Some("Poster.figcraft")));
+        assert!(save_as("Poster.lfig", Some("Poster.figcraft")));
+        assert!(!save_as("poster.LFIG", Some("Poster.lfig")));
         assert!(save_as("Poster.json", Some("Poster.figcraft")), "the other format a document's file takes");
-        assert!(save_as("Untitled.figcraft", None), "the host never sent a file");
+        assert!(save_as("Untitled.lfig", None), "the host never sent a file");
         assert!(save_as("Poster.figcraft", Some("design.json")), "the opened .json saved as .figcraft is a new file");
     }
 

@@ -21,8 +21,8 @@ with WebGPU or WebGL2 and WebAssembly SIMD is required (any current browser; Saf
 ## File and image formats
 
 Sketch import and Penpot import/export require the desktop app. To use those documents in the
-browser, open them on desktop and save as `.figcraft`. Browser conversion requests report this
-requirement instead of producing an incomplete document. Native `.figcraft`, `.fig`, SVG and PDF
+browser, open them on desktop and save as `.lfig`. Browser conversion requests report this
+requirement instead of producing an incomplete document. Native `.lfig` and legacy `.figcraft` documents, `.fig`, SVG and PDF
 support is retained.
 
 The browser package keeps PNG, JPEG, WebP, GIF and the common bitmap codecs. Less-common
@@ -115,13 +115,13 @@ Local test: `python3 -m http.server 8767` inside the folder, then open http://lo
 
 ## Presenting a prototype from a link
 
-Put `.figcraft` files next to the web build (or anywhere on the same site) and link to
+Put `.lfig` files next to the web build (or anywhere on the same site) and link to
 `index.html#present=<file>&start=<frame>`: the page downloads that file, opens it and presents its
 prototype full-window, with no editor behind it. A static folder of the web build and its files is
 then a set of prototype links.
 
-- `present` is the file's path, relative to the page (`protos/App.figcraft`) or absolute on the
-  same site (`/protos/App.figcraft`); escape a `&` in it as `%26`. Only a file on the page's own
+- `present` is the file's path, relative to the page (`protos/App.lfig`) or absolute on the
+  same site (`/protos/App.lfig`); escape a `&` in it as `%26`. Only a file on the page's own
   site, over HTTP(S), is fetched; the page's cookies go with the request, as for the page itself,
   and a redirect to another site is refused.
 - `start` (optional) is the id of the frame to start at, as Cmd/Ctrl+L in the presenter gives it
@@ -170,7 +170,7 @@ unsaved changes. Two opt-in transports carry the same messages:
 |---|---|---|
 | `lantern-fig:ready` | app → page | `version`, `appVersion`: the app is running and listening; send a file now |
 | `lantern-fig:open` | page → app | `name`, `bytes` (an `ArrayBuffer` or `Uint8Array`): open like File › Open (a payload over the browser open limit of 512 MB is refused; anything malformed is ignored) |
-| `lantern-fig:save` | app → page | `name`, `saveAs`, `bytes` (a transferred `ArrayBuffer`), and `id` for a document save to a page that confirms saves (below): every file the app would otherwise download. The page stores it and reports failures itself. `saveAs` says whether the file becomes the document's file: `false` after Save of the file the page sent, under its own name; `true` for a document file (`.figcraft`, `.json`) under a name the page didn't send — Save As, or a Save of a document the page never sent — after which the next Save carries that name with `false`; `false` for copies and exports that don't become the document (rendered images, SVG, PDF, `.fig` copies, the variables exports) |
+| `lantern-fig:save` | app → page | `name`, `saveAs`, `bytes` (a transferred `ArrayBuffer`), and `id` for a document save to a page that confirms saves (below): every file the app would otherwise download. The page stores it and reports failures itself. `saveAs` says whether the file becomes the document's file: `false` after Save of the file the page sent, under its own name; `true` for a document file (`.lfig`, `.figcraft`, `.json`) under a name the page didn't send — Save As, or a Save of a document the page never sent — after which the next Save carries that name with `false`; `false` for copies and exports that don't become the document (rendered images, SVG, PDF, `.fig` copies, the variables exports) |
 | `lantern-fig:saved` | page → app | `id`: the page stored the `lantern-fig:save` that carried this `id` (only with confirmed saves) |
 | `lantern-fig:dirty` | app → page | `dirty`: unsaved changes appeared or went away |
 | `lantern-fig:failed` | app → page | `error`, and `id` for a save the page didn't confirm in time: the app couldn't start (no WebGPU or WebGL2, for example), or that save counts as not stored |
@@ -259,7 +259,7 @@ canvas.addEventListener("lantern-fig:ready", async () => {
   // The app is listening; hand it a document now, if you have one.
   const bytes = await documentBytes(); // an ArrayBuffer or Uint8Array
   canvas.dispatchEvent(new CustomEvent("lantern-fig:open", {
-    detail: { name: "Poster.figcraft", bytes },
+    detail: { name: "Poster.lfig", bytes },
   }));
 });
 

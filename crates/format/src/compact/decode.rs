@@ -53,7 +53,8 @@ pub(crate) fn json_uses_compact(json: &[u8]) -> bool {
 }
 
 /// Parse a `document.json` string (legacy v1 or compact mirrors/vectors), checking the native
-/// header and version first.
+/// version and image index first. The shared header reader ignores the format label, so
+/// legacy "figcraft", current "lantern-fig" and older unlabeled JSON all use this same path.
 pub(crate) fn parse_compact_document(text: &str) -> Result<(Document, Header), FormatError> {
     if !text.contains("\"mirror\"") && !text.contains("\"vectorRef\"") && !text.contains("\\u") {
         return lantern_lantern_fig_format::read_document_json::<Document>(text).map_err(|e| match e {

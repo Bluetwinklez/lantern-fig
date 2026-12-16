@@ -1,5 +1,5 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-//! Compact compressed storage and pass-through ZIP writing for `.figcraft` version snapshots.
+//! Compact compressed storage and pass-through ZIP writing for native version snapshots.
 //!
 //! Historical `versions/*.json` entries are immutable once saved, yet inflating them into RAM and
 //! re-deflating them on every save multiplies both memory and save latency by the number of stored
@@ -158,13 +158,16 @@ fn write_serialized_json_entry<W: Write + Seek, T: serde::Serialize>(
 ) -> Result<(), FormatError> {
     writer.start_file(name, deflate_options(true)).map_err(io_err)?;
     let mut buf = BufWriter::with_capacity(256 * 1024, writer);
+    write_document_json(&mut buf, doc, payload)?;
+    buf.flush().map_err(io_err)
+}
+
+/// Write the native envelope and payload in one pass, for both bare JSON and ZIP entries.
+pub(crate) fn write_document_json(mut writer: impl Write, doc: &Document, payload: &impl serde::Serialize) -> Result<(), FormatError> {
     let images = native_image_index(doc);
-    write!(buf, r#"{{"format":"{}","version":{},"imageIndex":"#, crate::FORMAT, crate::VERSION).map_err(io_err)?;
-    serde_json::to_writer(&mut buf, &images).map_err(io_err)?;
-    let mut body = MergeObject::new(&mut buf);
-    serde_json::to_writer(&mut body, &FiniteValue(payload)).map_err(io_err)?;
-    buf.flush().map_err(io_err)?;
-    Ok(())
+    write!(writer, r#"{{"format":"{}","version":{},"imageIndex":"#, crate::FORMAT, crate::VERSION).map_err(io_err)?;
+    serde_json::to_writer(&mut writer, &images).map_err(io_err)?;
+    serde_json::to_writer(MergeObject::new(writer), &FiniteValue(payload)).map_err(io_err)
 }
 
 pub(crate) fn write_json_entry<W: Write + Seek>(
@@ -247,7 +250,7 @@ pub(crate) fn write_versions<W: Write + Seek>(
     write_deflated_bytes(writer, &format!("{dir}/index.json"), &index_bytes)
 }
 
-/// Every member of a `.figcraft` archive except the ZIP trailer, in the one order both the
+/// Every member of a native archive except the ZIP trailer, in the one order both the
 /// in-memory and the streaming file save use: document, each image once (whether the document,
 /// a version or a branch uses it), thumbnail, versions, branches, published library.
 pub(crate) fn write_archive<W: Write + Seek>(

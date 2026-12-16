@@ -611,8 +611,8 @@ fn clipboard_text(read: Result<String, arboard::Error>) -> Result<Option<String>
 
 /// Native Save as filters; other callers keep their existing combined filter.
 fn save_filters<'a>(exts: &'a [&'a str]) -> Vec<(&'static str, &'a [&'a str])> {
-    if exts == ["figcraft", "fig"] {
-        vec![("Lantern Fig (.figcraft)", &exts[..1]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &exts[1..])]
+    if exts == ["lfig", "fig"] {
+        vec![("Lantern Fig (.lfig)", &exts[..1]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &exts[1..])]
     } else {
         vec![("File", exts)]
     }
@@ -904,16 +904,16 @@ mod save_filter_tests {
 
     #[test]
     fn native_and_fig_save_filters_are_separate_with_native_first() {
-        let extensions = ["figcraft", "fig"];
+        let extensions = ["lfig", "fig"];
         assert_eq!(
             save_filters(&extensions),
-            vec![("Lantern Fig (.figcraft)", &extensions[..1]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &extensions[1..])]
+            vec![("Lantern Fig (.lfig)", &extensions[..1]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &extensions[1..])]
         );
     }
 
     #[test]
     fn other_save_filters_keep_one_combined_group() {
-        for extensions in [&["figcraft"][..], &["fig"][..], &["png"][..], &["png", "jpg", "webp"][..], &[][..]] {
+        for extensions in [&["lfig"][..], &["fig"][..], &["png"][..], &["png", "jpg", "webp"][..], &[][..]] {
             assert_eq!(save_filters(extensions), vec![("File", extensions)]);
         }
     }
