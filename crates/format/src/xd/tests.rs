@@ -322,7 +322,7 @@ fn interactions_json_links_prototype_artboards_and_start_flow() {
     assert!(matches!(cta.interactions[0].actions.as_slice(), [lantern_fig_doc::proto::Action::Navigate { dest, .. }] if *dest == detail.id));
     let back = named(&doc, "BackBtn");
     assert!(matches!(back.interactions.as_slice(), [ix] if matches!(ix.actions.as_slice(), [lantern_fig_doc::proto::Action::Back])));
-    let page = doc.node(doc.first_page()).unwrap();
+    let page = doc.node(doc.first_page().unwrap()).unwrap();
     let NodeKind::Page { flows, .. } = &page.kind else { panic!("expected page") };
     assert_eq!(flows.len(), 1);
     assert_eq!(flows[0].start, named(&doc, "Home").id);

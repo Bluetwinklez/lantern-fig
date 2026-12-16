@@ -954,7 +954,10 @@ fn design_edit_cmd(s: &mut Session, p: &Value) -> Result<Value> {
 fn apply_structural_edit(s: &mut Session, p: &Value, cmd: &str, table: NodeId, action: &str) -> Result<Value> {
     let index = opt_index(cmd, p, "index")?;
     let (rows, _) = parts(s.doc()?, table);
-    let columns = rows.first().map_or(0, |r| cells(s.doc()?, *r).len()).max(1);
+    let columns = {
+        let d = s.doc()?;
+        rows.first().map_or(0, |r| cells(d, *r).len()).max(1)
+    };
     let mut widths = column_widths(s.doc()?, &rows);
     let doc = s.doc_mut()?;
     let at = |end: usize, last: usize| match index {

@@ -704,7 +704,7 @@ fn json_nums(v: &Value) -> Vec<f64> {
 }
 
 fn list<'v>(v: &'v Value, key: &str) -> &'v [Value] {
-    v.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    v.get(key).and_then(Value::as_array).map_or(&[][..], Vec::as_slice)
 }
 
 fn str_of<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
