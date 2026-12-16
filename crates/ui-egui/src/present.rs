@@ -51,6 +51,7 @@ mod layout;
 mod navigate;
 mod player;
 mod scroll;
+mod smart;
 mod transition;
 
 #[cfg(test)]
@@ -116,7 +117,7 @@ struct FrameTex {
 struct Anim {
     from_doc: Document,
     from_frame: NodeId,
-    smart_plan: transition::SmartPlanCache,
+    smart_frames: smart::Frames,
     from_tex: Option<FrameTex>,
     transition: Transition,
     start: f64,
@@ -292,7 +293,7 @@ pub struct Presenter {
     display: Option<(u64, Document)>,
     scroll_anim: Option<ScrollAnim>,
     anim: Option<Anim>,
-    anim_tex: Option<egui::TextureHandle>,
+    smart_worker: Option<smart::SmartWorker>,
     temp: Option<Temp>,
     textures: HashMap<NodeId, FrameTex>,
     /// The part of the presented frame in view, drawn at device scale over the (capped) whole-frame
@@ -392,7 +393,7 @@ impl Presenter {
             display: None,
             scroll_anim: None,
             anim: None,
-            anim_tex: None,
+            smart_worker: None,
             temp: None,
             textures: HashMap::new(),
             detail: None,
@@ -430,6 +431,14 @@ impl Presenter {
             uses_pads: false,
             pads_held: 0,
             widget_clicks: Vec::new(),
+        }
+    }
+
+    fn clear_animation(&mut self) {
+        if self.anim.take().is_some_and(|a| matches!(a.transition, Transition::SmartAnimate))
+            && let Some(worker) = &mut self.smart_worker
+        {
+            worker.discard();
         }
     }
 

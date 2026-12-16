@@ -2,6 +2,7 @@ use super::{
     Affine, BTreeMap, Direction, Document, HashMap, HashSet, Node, NodeId, OverlayPosition, Paint, PaintKind, Point, Rect, Transition, Vec2,
     VecDeque, pos2,
 };
+use std::sync::{Arc, OnceLock};
 
 // ---------------------------------------------------------------------------------------------
 // Pure prototype logic (tested below).
@@ -107,17 +108,15 @@ pub fn smart_interpolate(from: &Document, from_root: NodeId, to: &Document, to_r
 }
 
 #[derive(Default)]
-pub(super) struct SmartPlanCache(Option<(u64, NodeId, SmartPlan)>);
+pub(super) struct SmartPlanCache(Option<(u64, NodeId, Arc<OnceLock<SmartPlan>>)>);
 
 impl SmartPlanCache {
-    pub(super) fn for_frame(
-        &mut self, revision: u64, from: &Document, from_root: NodeId, to: &Document, to_root: NodeId,
-    ) -> &SmartPlan {
-        let cached = self.0.get_or_insert_with(|| (revision, to_root, SmartPlan::new(from, from_root, to, to_root)));
+    pub(super) fn for_frame(&mut self, revision: u64, to_root: NodeId) -> Arc<OnceLock<SmartPlan>> {
+        let cached = self.0.get_or_insert_with(|| (revision, to_root, Arc::default()));
         if cached.0 != revision || cached.1 != to_root {
-            *cached = (revision, to_root, SmartPlan::new(from, from_root, to, to_root));
+            *cached = (revision, to_root, Arc::default());
         }
-        &cached.2
+        Arc::clone(&cached.2)
     }
 }
 
@@ -306,13 +305,15 @@ mod smart_plan_tests {
         let a = doc.create(from, NodeKind::Rectangle, "Match", 0.0, 0.0, 10.0, 10.0).unwrap();
         let b = doc.create(to, NodeKind::Rectangle, "Match", 0.0, 0.0, 20.0, 20.0).unwrap();
         let mut cache = SmartPlanCache::default();
-        assert_eq!(cache.for_frame(1, &doc, from, &doc, to).src_of.get(&b), Some(&a));
+        let first = cache.for_frame(1, to);
+        assert_eq!(first.get_or_init(|| SmartPlan::new(&doc, from, &doc, to)).src_of.get(&b), Some(&a));
 
         let mut renamed = doc.clone();
         renamed.node_mut(b).unwrap().name = "Different".into();
         // Without a new revision, the existing correspondence is used.
-        assert_eq!(cache.for_frame(1, &doc, from, &renamed, to).src_of.get(&b), Some(&a));
-        let next = cache.for_frame(2, &doc, from, &renamed, to);
+        assert!(Arc::ptr_eq(&cache.for_frame(1, to), &first));
+        let next = cache.for_frame(2, to);
+        let next = next.get_or_init(|| SmartPlan::new(&doc, from, &renamed, to));
         assert!(!next.src_of.contains_key(&b));
         assert_eq!(next.interpolate(&doc, from, &renamed, to, 0.5), smart_interpolate(&doc, from, &renamed, to, 0.5));
     }

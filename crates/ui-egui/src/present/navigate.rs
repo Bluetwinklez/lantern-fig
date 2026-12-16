@@ -45,7 +45,7 @@ impl Presenter {
         self.temp = None;
         // The edit's variants replace the runtime ones: their swap times no longer apply.
         self.swapped.clear();
-        self.anim = None;
+        self.clear_animation();
         self.scroll_anim = None;
         self.stop_scrolling();
         self.scroll.retain(|f, _| doc.contains(*f));
@@ -162,10 +162,11 @@ impl Presenter {
     pub(super) fn begin(&mut self, transition: Transition, dur: f64, easing: Easing, now: f64) {
         let Some(from_doc) = self.display() else { return };
         let from_tex = self.textures.get(&self.current).cloned();
+        self.clear_animation();
         self.anim = if matches!(transition, Transition::Instant) || dur <= 0.0 {
             None
         } else {
-            Some(Anim { from_doc, from_frame: self.current, smart_plan: Default::default(), from_tex, transition, start: now, dur, easing, follow: None })
+            Some(Anim { from_doc, from_frame: self.current, smart_frames: Default::default(), from_tex, transition, start: now, dur, easing, follow: None })
         };
     }
 
@@ -217,7 +218,7 @@ impl Presenter {
         self.scroll_anim = None;
         self.stop_scrolling();
         self.pan = None;
-        self.anim = None;
+        self.clear_animation();
         self.temp = None;
         self.design = self.original.clone();
         self.relayout();

@@ -1,5 +1,4 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-use super::actions::texture_scale;
 use super::layout::{Layout, Place, hotspots};
 use super::transition::transition_frames;
 use super::{ACCENT, Color32, CornerRadius, FLASH_SECS, NodeId, OverlayState, Presenter, Rect, Stroke, StrokeKind, Transition, pos2, vec2};
@@ -8,74 +7,58 @@ pub(super) fn draw(p: &mut Presenter, painter: &egui::Painter, ctx: &egui::Conte
     let ppp = f64::from(ctx.pixels_per_point());
     let px = l.scale * ppp;
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    let to_tex = p.texture(ctx, &l.disp, p.current, px, now);
+    if p.anim.as_ref().is_some_and(|a| now - a.start >= a.dur.max(1e-3)) {
+        p.clear_animation();
+    }
+    let smart = p.anim.as_ref().is_some_and(|a| matches!(a.transition, Transition::SmartAnimate));
+    let to_tex = if smart { None } else { p.texture(ctx, &l.disp, p.current, px, now) };
     // Transition progress.
     let mut drawn = false;
     if let Some(a) = &mut p.anim {
         let raw = ((now - a.start) / a.dur.max(1e-3)).clamp(0.0, 1.0);
-        if raw >= 1.0 {
-            p.anim = None;
-        } else {
-            ctx.request_repaint();
-            let e = a.easing.eval(raw);
-            let from_place = a.from_doc.world_bounds(a.from_frame).map(|fb| Place::centered(fb, l.screen.center(), l.scale));
-            if matches!(a.transition, Transition::SmartAnimate) {
-                #[cfg(not(target_arch = "wasm32"))]
-                let t0 = std::time::Instant::now();
-                let plan = a.smart_plan.for_frame(p.rev, &a.from_doc, a.from_frame, &l.disp, p.current);
-                let tmp = plan.interpolate(&a.from_doc, a.from_frame, &l.disp, p.current, e);
-                let bounds = lantern_fig_render::export_bounds(&tmp, p.current);
-                if let Some(b) = bounds
-                    && let Some(pix) = lantern_fig_render::render_node(&tmp, p.current, texture_scale(ctx, b, px))
-                {
-                    let img = crate::render_worker::screen_image(&pix, tmp.color_profile);
-                    let tex = match &mut p.anim_tex {
-                        Some(t) => {
-                            t.set(img, egui::TextureOptions::LINEAR);
-                            t.clone()
-                        }
-                        None => {
-                            let t = ctx.load_texture("present-anim", img, egui::TextureOptions::LINEAR);
-                            p.anim_tex = Some(t.clone());
-                            t
-                        }
-                    };
-                    painter.with_clip_rect(l.screen).image(tex.id(), l.place.rect(b), uv, Color32::WHITE);
-                    drawn = true;
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    p.render_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                }
-            } else if let (Some(ft), Some(to), Some(fp)) = (&a.from_tex, &to_tex, from_place) {
-                let f = transition_frames(a.transition, e as f32);
-                let from_rect = fp.rect(ft.bounds);
-                let from_frame_rect = a.from_doc.world_bounds(a.from_frame).map(|b| fp.rect(b)).unwrap_or(from_rect);
-                let to_rect = l.place.rect(to.bounds);
-                let off = |r: Rect, o: (f32, f32)| vec2(r.width() * o.0, r.height() * o.1);
-                // Without a device a dissolve shows both frames whole; on one, the screen clips.
-                let dissolve_both = l.device.is_none() && matches!(a.transition, Transition::Dissolve);
-                let clip = painter.with_clip_rect(if dissolve_both { l.screen.union(from_frame_rect) } else { l.screen });
-                let draw_from = |p: &egui::Painter| {
-                    if f.from_alpha > 0.0 {
-                        p.image(ft.tex.id(), from_rect.translate(off(from_frame_rect, f.from_off)), uv, Color32::WHITE.gamma_multiply(f.from_alpha));
-                    }
-                };
-                let draw_to = |p: &egui::Painter| {
-                    p.image(to.tex.id(), to_rect.translate(off(l.screen, f.to_off)), uv, Color32::WHITE.gamma_multiply(f.to_alpha));
-                };
-                if f.from_on_top {
-                    draw_to(&clip);
-                    draw_from(&clip);
-                } else {
-                    draw_from(&clip);
-                    draw_to(&clip);
-                }
+        ctx.request_repaint();
+        let e = a.easing.eval(raw);
+        let from_place = a.from_doc.world_bounds(a.from_frame).map(|fb| Place::centered(fb, l.screen.center(), l.scale));
+        if smart {
+            if let Some(frame) = a.smart_frames.frame(
+                &mut p.smart_worker, ctx, (&a.from_doc, a.from_frame), (&l.disp, p.current), p.rev, px, e,
+            ) {
+                p.render_ms = frame.ms;
+                painter.with_clip_rect(l.screen).image(frame.tex.id(), l.place.rect(frame.bounds), uv, Color32::WHITE);
+                drawn = true;
+            } else if let (Some(ft), Some(fp)) = (&a.from_tex, from_place) {
+                painter.with_clip_rect(l.screen).image(ft.tex.id(), fp.rect(ft.bounds), uv, Color32::WHITE);
                 drawn = true;
             }
+        } else if let (Some(ft), Some(to), Some(fp)) = (&a.from_tex, &to_tex, from_place) {
+            let f = transition_frames(a.transition, e as f32);
+            let from_rect = fp.rect(ft.bounds);
+            let from_frame_rect = a.from_doc.world_bounds(a.from_frame).map(|b| fp.rect(b)).unwrap_or(from_rect);
+            let to_rect = l.place.rect(to.bounds);
+            let off = |r: Rect, o: (f32, f32)| vec2(r.width() * o.0, r.height() * o.1);
+            // Without a device a dissolve shows both frames whole; on one, the screen clips.
+            let dissolve_both = l.device.is_none() && matches!(a.transition, Transition::Dissolve);
+            let clip = painter.with_clip_rect(if dissolve_both { l.screen.union(from_frame_rect) } else { l.screen });
+            let draw_from = |p: &egui::Painter| {
+                if f.from_alpha > 0.0 {
+                    p.image(ft.tex.id(), from_rect.translate(off(from_frame_rect, f.from_off)), uv, Color32::WHITE.gamma_multiply(f.from_alpha));
+                }
+            };
+            let draw_to = |p: &egui::Painter| {
+                p.image(to.tex.id(), to_rect.translate(off(l.screen, f.to_off)), uv, Color32::WHITE.gamma_multiply(f.to_alpha));
+            };
+            if f.from_on_top {
+                draw_to(&clip);
+                draw_from(&clip);
+            } else {
+                draw_from(&clip);
+                draw_to(&clip);
+            }
+            drawn = true;
         }
     }
-    if !drawn && let Some(to) = &to_tex {
+    let to_tex = if smart && !drawn { p.texture(ctx, &l.disp, p.current, px, now) } else { to_tex };
+    if !drawn && let Some(to) = to_tex {
         let on_clip = painter.with_clip_rect(l.clip);
         // A frame too big for one texture at device scale is drawn from a smaller one: the part in
         // view is drawn from a texture at device scale instead. The detail REPLACES that part of the

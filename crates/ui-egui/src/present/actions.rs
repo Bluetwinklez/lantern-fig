@@ -344,7 +344,7 @@ impl Presenter {
         if answer.seq != seq {
             return;
         }
-        self.detail = answer.image.map(|img| {
+        self.detail = answer.value.map(|img| {
             let tex = ctx.load_texture(format!("present-detail-{}", id.0), img, egui::TextureOptions::LINEAR);
             (id, FrameTex { key, tex, bounds })
         });
