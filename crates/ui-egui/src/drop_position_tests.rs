@@ -21,9 +21,7 @@ fn png() -> Vec<u8> {
 fn drop_photo(u: &mut Ui, events: Vec<Event>) -> (f64, f64) {
     let file = std::sync::Arc::new(DroppedBytes("lantern-fig-drop-position/Photo.png".into(), png())) as egui::DroppedFileHandle;
     u.frame_raw(RawInput { events, dropped_files: vec![file], ..Default::default() });
-    for _ in 0..4 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     let doc = u.app.session.doc().unwrap();
     let page = doc.node(u.app.session.page().unwrap()).unwrap();
     let id = *page.children.last().expect("the photo is imported");

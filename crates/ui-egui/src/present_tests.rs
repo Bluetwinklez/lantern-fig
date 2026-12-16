@@ -51,6 +51,15 @@ impl Ui {
         }
     }
 
+    pub(crate) fn settle_file_opens(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while crate::pending_open::pending_count(&self.app) != 0 {
+            assert!(std::time::Instant::now() < deadline, "pending file operations finished");
+            self.frame(vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
     pub(crate) fn run(&mut self, cmd: &str, params: Value) -> Value {
         let r = self.app.session.execute(cmd, &params).unwrap();
         self.app.handle_ui_requests();

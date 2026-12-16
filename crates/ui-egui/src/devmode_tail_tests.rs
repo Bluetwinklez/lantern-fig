@@ -344,9 +344,7 @@ fn dev_mode_imports_no_dropped_file_into_the_design_and_says_why() {
     let s = drop_on_canvas(&mut u, &["Logo.svg"], svg);
     assert!(crate::live_tests::has_text(&s, "Drop to import"));
     assert_eq!(u.app.ui.pending_opens.iter().map(|p| p.command).collect::<Vec<_>>(), ["file.import"]);
-    for _ in 0..3 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
     assert_eq!(layers(&u), 1, "the image is imported");
 }
 

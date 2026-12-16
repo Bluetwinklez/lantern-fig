@@ -27,6 +27,7 @@ fn two_frames() -> (Vec<u8>, NodeId, NodeId) {
 fn viewer(contents: Result<Vec<u8>, String>, start: Option<&str>) -> Ui {
     let mut u = Ui::new(Session::empty());
     crate::view_only::open(&mut u.app, "Proto.figcraft", Box::pin(std::future::ready(contents)), start.map(str::to_string));
+    u.settle_file_opens();
     u.frames(8, Vec::new);
     u
 }

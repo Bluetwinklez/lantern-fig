@@ -67,9 +67,8 @@ fn drop_png(u: &mut Ui, at: Option<Pos2>, bytes: Vec<u8>) {
     u.frame_raw(RawInput { events: events.clone(), ..Default::default() });
     let file = Arc::new(Dropped(Path::new("lantern-fig-picker-drop").join("new.png"), bytes)) as egui::DroppedFileHandle;
     u.frame_raw(RawInput { events, dropped_files: vec![file], ..Default::default() });
-    for _ in 0..6 {
-        u.frame(vec![]);
-    }
+    u.settle_file_opens();
+    u.frame(vec![]);
 }
 
 fn top_image(u: &Ui, id: NodeId, index: usize) -> lantern_fig_color::ImagePaint {
