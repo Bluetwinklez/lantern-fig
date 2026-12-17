@@ -61,6 +61,8 @@ pub struct FileSnapshot {
     page: NodeId,
     versions: Vec<Version>,
     branches: Vec<lantern_fig_format::Branch>,
+    /// What the file holds that wasn't loaded: written back unchanged.
+    carried: lantern_fig_format::Carried,
 }
 
 impl FileSnapshot {
@@ -74,6 +76,7 @@ impl FileSnapshot {
             page: ds.page,
             versions: ds.versions.clone(),
             branches: ds.branches.clone(),
+            carried: ds.carried.clone(),
         }
     }
 
@@ -86,7 +89,7 @@ impl FileSnapshot {
     /// files are from its folder.
     fn encode_at(&self, path: Option<&str>) -> Result<Vec<u8>> {
         let (doc, thumb) = self.prepared(path);
-        lantern_fig_format::save_bytes_with_history(&doc, thumb.as_deref(), &self.versions, &self.branches)
+        lantern_fig_format::save_bytes_carrying(&doc, thumb.as_deref(), &self.versions, &self.branches, &self.carried)
             .map_err(|e| EngineError::Other(e.to_string()))
     }
 
@@ -361,7 +364,7 @@ impl PreparedNativeSave {
     fn of(ds: &mut DocState, path: String, overwrite: bool) -> Result<Self> {
         let before = ds.doc.clone();
         let snapshot = named_snapshot(ds, &path);
-        let live = lantern_fig_format::collect_live_images(&snapshot.doc, &snapshot.versions, &snapshot.branches);
+        let live = lantern_fig_format::collect_live_images_carrying(&snapshot.doc, &snapshot.versions, &snapshot.branches, &snapshot.carried);
         let extra_stores = ds.pin_lazy_images_before_replace(&path, &live)?;
         let own_file = ds.path.as_deref().is_some_and(|p| crate::file_access::same_file(p, &path));
         let on_disk = ds.on_disk.clone().filter(|_| !overwrite && own_file);
@@ -371,12 +374,11 @@ impl PreparedNativeSave {
     /// Render the thumbnail and write the file atomically (any thread).
     pub fn write(self) -> Result<CompletedNativeSave> {
         let (doc_to_save, thumb) = self.snapshot.prepared(Some(&self.path));
-        let written = crate::file_access::save_native_file(
+        let written = crate::file_access::save_native_file_carrying(
             &self.path,
             &doc_to_save,
             thumb.as_deref(),
-            &self.snapshot.versions,
-            &self.snapshot.branches,
+            (self.snapshot.versions.as_slice(), self.snapshot.branches.as_slice(), &self.snapshot.carried),
             &self.extra_stores,
             || {
                 // Held through the rename: a revert or close waits for it, or shuts the gate first.

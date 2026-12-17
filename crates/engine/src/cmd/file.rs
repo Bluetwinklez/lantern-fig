@@ -530,6 +530,9 @@ mod rest_import_tests;
 mod background_save_tests;
 
 #[cfg(test)]
+mod carried_save_tests;
+
+#[cfg(test)]
 mod staging_write_tests;
 
 #[cfg(test)]

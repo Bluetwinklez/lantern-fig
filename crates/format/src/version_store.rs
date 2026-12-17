@@ -15,6 +15,7 @@ use lantern_fig_doc::{Document, ImageData, PublishedLibrary};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
+use crate::carried::{Carried, Copier};
 use crate::{
     BRANCH_INDEX, Branch, BranchState, FiniteValue, FormatError, MAX_MEMBER, NativeBranchEntry, NativeBranchIndex, NativeBranchState,
     NativeVersionEntry, NativeVersionIndex, Snapshot, Version, io_err, is_valid_version_id, library, native_image_index,
@@ -170,6 +171,40 @@ pub(crate) fn write_document_json(mut writer: impl Write, doc: &Document, payloa
     serde_json::to_writer(MergeObject::new(writer), &FiniteValue(payload)).map_err(io_err)
 }
 
+/// What a single-entry archive adds to its member's compressed bytes (headers and directory),
+/// generously: a saved snapshot is admitted on open by what it keeps in RAM.
+const ENTRY_OVERHEAD: u64 = 1024;
+
+/// Counts the bytes written to it.
+struct Counter(u64);
+
+impl Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len() as u64);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The bytes `doc` takes as a saved version snapshot (deflated as saves write it, plus its entry's
+/// overhead): what the history's [`crate::MAX_VERSION_BYTES`] budget counts when the file opens.
+pub(crate) fn packed_len(doc: &Document) -> Result<u64, FormatError> {
+    let mut counter = Counter(0);
+    {
+        let mut deflate = flate2::write::DeflateEncoder::new(&mut counter, flate2::Compression::fast());
+        {
+            let mut buf = BufWriter::with_capacity(256 * 1024, &mut deflate);
+            let compact = crate::compact::CompactDocument::new(doc);
+            write_document_json(&mut buf, doc, &compact)?;
+            buf.flush().map_err(io_err)?;
+        }
+        deflate.finish().map_err(io_err)?;
+    }
+    Ok(counter.0.saturating_add(ENTRY_OVERHEAD))
+}
+
 pub(crate) fn write_json_entry<W: Write + Seek>(
     writer: &mut ZipWriter<W>,
     name: &str,
@@ -204,13 +239,18 @@ pub(crate) fn write_image_stream<W: Write + Seek>(writer: &mut ZipWriter<W>, nam
     }
 }
 
-pub(crate) fn write_versions<W: Write + Seek>(
+/// Write `versions` under `dir` with their index; the `carried` entries (left out when the file
+/// was opened) are copied unchanged by `copier` and listed after them.
+pub(crate) fn write_versions<'a, W: Write + Seek>(
     writer: &mut ZipWriter<W>,
     dir: &str,
     versions: &[Version],
+    carried: impl IntoIterator<Item = &'a NativeVersionEntry>,
+    copier: &mut Copier<'_>,
     allow_compact: bool,
 ) -> Result<(), FormatError> {
-    if versions.is_empty() {
+    let carried: Vec<&NativeVersionEntry> = carried.into_iter().collect();
+    if versions.is_empty() && carried.is_empty() {
         return Ok(());
     }
     let mut ids = BTreeSet::new();
@@ -246,19 +286,30 @@ pub(crate) fn write_versions<W: Write + Seek>(
             images: v.images().keys().cloned().collect(),
         });
     }
+    for e in carried {
+        if !ids.insert(e.id.as_str()) {
+            return Err(FormatError::Io(format!("version id `{}` is used twice (one of them wasn't loaded from the file)", e.id)));
+        }
+        copier.copy(writer, &format!("{dir}/{}.json", e.id))?;
+        index.push(e.clone());
+    }
     let index_bytes = lantern_lantern_fig_format::write_version_index(&NativeVersionIndex { versions: index }).map_err(io_err)?;
     write_deflated_bytes(writer, &format!("{dir}/index.json"), &index_bytes)
 }
 
 /// Every member of a native archive except the ZIP trailer, in the one order both the
 /// in-memory and the streaming file save use: document, each image once (whether the document,
-/// a version or a branch uses it), thumbnail, versions, branches, published library.
+/// a version, a branch or something `carried` uses it), thumbnail, versions, branches, published
+/// library. What `carried` holds (left out when the file was opened) is copied in unchanged:
+/// versions after the loaded ones, versions of a branch that is still there after that branch's,
+/// branches after the loaded ones, and the library unless the document has a published one now.
 pub(crate) fn write_archive<W: Write + Seek>(
     z: &mut ZipWriter<W>,
     doc: &Document,
     thumbnail_png: Option<&[u8]>,
     versions: &[Version],
     branches: &[Branch],
+    carried: &Carried,
 ) -> Result<(), FormatError> {
     let compact = crate::compact::CompactDocument::new(doc);
     let allow_compact = compact.is_compact();
@@ -270,11 +321,18 @@ pub(crate) fn write_archive<W: Write + Seek>(
             write_image_stream(z, &format!("images/{hash}"), img)?;
         }
     }
+    let live_branches: BTreeSet<&str> = branches.iter().map(|b| b.id.as_str()).collect();
+    for (hash, img) in carried.images_to_write(&live_branches, doc.published.is_some()) {
+        if ImageData::is_valid_key(hash) && written.insert(hash.clone()) {
+            write_image_stream(z, &format!("images/{hash}"), img)?;
+        }
+    }
     if let Some(t) = thumbnail_png {
         write_stored_bytes(z, "thumbnail.png", t)?;
     }
-    write_versions(z, "versions", versions, allow_compact)?;
-    if !branches.is_empty() {
+    let mut copier = carried.copier();
+    write_versions(z, "versions", versions, carried.versions(), &mut copier, allow_compact)?;
+    if !branches.is_empty() || carried.has_branches() {
         let mut ids = BTreeSet::new();
         let mut index = Vec::with_capacity(branches.len());
         for b in branches {
@@ -283,7 +341,7 @@ pub(crate) fn write_archive<W: Write + Seek>(
             }
             write_json_entry(z, &format!("branches/{}/base.json", b.id), &b.base, allow_compact)?;
             write_json_entry(z, &format!("branches/{}/head.json", b.id), &b.head, allow_compact)?;
-            write_versions(z, &format!("branches/{}/versions", b.id), &b.versions, allow_compact)?;
+            write_versions(z, &format!("branches/{}/versions", b.id), &b.versions, carried.versions_of_branch(&b.id), &mut copier, allow_compact)?;
             let images = |d: &Document| d.images.keys().cloned().collect::<Vec<String>>();
             index.push(NativeBranchEntry {
                 id: b.id.clone(),
@@ -299,11 +357,24 @@ pub(crate) fn write_archive<W: Write + Seek>(
                 head_images: images(&b.head),
             });
         }
+        for (entry, members) in carried.branches() {
+            if !ids.insert(entry.id.as_str()) {
+                return Err(FormatError::Io(format!("branch id `{}` is used twice (one of them wasn't loaded from the file)", entry.id)));
+            }
+            for name in members {
+                copier.copy(z, name)?;
+            }
+            index.push(entry.clone());
+        }
         let branch_bytes = lantern_lantern_fig_format::write_branch_index(&NativeBranchIndex { branches: index }).map_err(io_err)?;
         write_deflated_bytes(z, BRANCH_INDEX, &branch_bytes)?;
     }
     if let Some(lib) = &doc.published {
         write_library(z, lib, &written)?;
+    } else {
+        for name in carried.library_members() {
+            copier.copy(z, name)?;
+        }
     }
     Ok(())
 }

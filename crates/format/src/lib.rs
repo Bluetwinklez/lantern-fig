@@ -20,6 +20,7 @@
 //! [`rest`] imports the public REST API file JSON; [`fig`] imports `.fig` files (best effort).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+mod carried;
 pub mod dtcg;
 pub mod fig;
 #[cfg(not(target_arch = "wasm32"))]
@@ -43,12 +44,13 @@ mod version_store;
 pub mod video;
 pub mod xd;
 
+pub use carried::Carried;
 pub use density::{pixel_density, placed_size};
 #[cfg(not(target_arch = "wasm32"))]
 pub use image_store::{DEFAULT_ENCODED_CACHE_BYTES, ZipImageStore};
 pub use library::{is_valid_library_id, read_library, read_library_within};
 #[cfg(not(target_arch = "wasm32"))]
-pub use streaming_save::{collect_live_images, save_file_with_history};
+pub use streaming_save::{collect_live_images, collect_live_images_carrying, save_file_carrying, save_file_with_history};
 
 mod compact;
 mod density;
@@ -100,6 +102,8 @@ pub struct Version {
     /// Saved automatically (a checkpoint) rather than by the user.
     pub auto: bool,
     pub(crate) snapshot: Snapshot,
+    /// [`Version::stored_bytes`], once measured (shared by clones).
+    packed: Arc<std::sync::OnceLock<u64>>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,7 +125,23 @@ impl Version {
             time,
             auto: false,
             snapshot: Snapshot::Doc(doc),
+            packed: Arc::default(),
         }
+    }
+
+    /// The bytes this version takes in a saved file's history (its compressed snapshot): what the
+    /// [`MAX_VERSION_BYTES`] budget counts when the file opens. Measured once (compressing the
+    /// snapshot when it was made in this session).
+    pub fn stored_bytes(&self) -> Result<u64, FormatError> {
+        if let Some(n) = self.packed.get() {
+            return Ok(*n);
+        }
+        let n = match &self.snapshot {
+            Snapshot::Doc(d) => version_store::packed_len(d)?,
+            Snapshot::Stored(stored) => stored.compressed_len(),
+        };
+        let _ = self.packed.set(n);
+        Ok(n)
     }
 
     /// The snapshot (with its images). Versions read from a file are inflated and parsed here, so
@@ -188,11 +208,14 @@ pub struct Loaded {
     pub versions: Vec<Version>,
     pub branches: Vec<Branch>,
     pub images_past_budget: usize,
+    /// Versions, branches and the published library left out (past a budget, or unreadable):
+    /// pass it to the save ([`save_bytes_carrying`], [`save_file_carrying`]) so they stay in the file.
+    pub carried: Carried,
 }
 
 impl From<Document> for Loaded {
     fn from(doc: Document) -> Self {
-        Self { doc, issues: Vec::new(), versions: Vec::new(), branches: Vec::new(), images_past_budget: 0 }
+        Self { doc, issues: Vec::new(), versions: Vec::new(), branches: Vec::new(), images_past_budget: 0, carried: Carried::default() }
     }
 }
 
@@ -570,8 +593,20 @@ pub fn save_bytes_with_history(
     versions: &[Version],
     branches: &[Branch],
 ) -> Result<Vec<u8>, FormatError> {
+    save_bytes_carrying(doc, thumbnail_png, versions, branches, &Carried::default())
+}
+
+/// [`save_bytes_with_history`] also writing back, unchanged, what the file held that wasn't
+/// loaded ([`Loaded::carried`]). Fails, rather than leave it out, when it can't be copied.
+pub fn save_bytes_carrying(
+    doc: &Document,
+    thumbnail_png: Option<&[u8]>,
+    versions: &[Version],
+    branches: &[Branch],
+    carried: &Carried,
+) -> Result<Vec<u8>, FormatError> {
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    version_store::write_archive(&mut z, doc, thumbnail_png, versions, branches)?;
+    version_store::write_archive(&mut z, doc, thumbnail_png, versions, branches, carried)?;
     Ok(z.finish().map_err(io_err)?.into_inner())
 }
 
@@ -619,11 +654,17 @@ pub(crate) fn load_limited(bytes: &[u8], budget: ImageBudget, total: u64) -> Res
     let mut z =
         lantern_lantern_fig_format::Archive::open(bytes, lantern_lantern_fig_format::ArchiveLimits { max_entries: u64::MAX, max_total_bytes: u64::MAX })
             .map_err(|e| FormatError::Corrupt(e.to_string()))?;
-    // The raw zip handle only raw-copies version snapshots: skip parsing the central directory a
-    // second time when the archive has no history (as the file-based path does).
-    let has_history = z.contains("versions/index.json") || z.contains(BRANCH_INDEX);
-    let mut raw = if has_history { zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok() } else { None };
+    // The raw zip handle only raw-copies version snapshots and what is left out: skip parsing the
+    // central directory a second time when the archive has no history or library (as the
+    // file-based path does).
+    let mut raw = if has_extras(&z) { zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok() } else { None };
     load_archive(&mut z, raw.as_mut(), budget, total, bytes.len() as u64)
+}
+
+/// Whether an archive has a version history, branches or a published library: what is raw-copied
+/// on open (version snapshots) or can be left out and carried ([`Carried`]).
+fn has_extras(z: &impl lantern_lantern_fig_format::NativeArchive) -> bool {
+    z.contains("versions/index.json") || z.contains(BRANCH_INDEX) || z.contains(lantern_lantern_fig_format::library::MANIFEST)
 }
 
 fn load_archive<R: std::io::Read + std::io::Seek>(
@@ -641,25 +682,55 @@ fn load_archive<R: std::io::Read + std::io::Seek>(
     let ImagesRead { images, unread, past_budget } = read_images(z, own_images.as_ref(), budget, &mut unpacked);
     report_lost_images(&mut issues, &unread, &past_budget, own_images.as_ref(), &images);
     let images_past_budget = past_budget.len();
-    match library::read(z, &images, &mut unpacked) {
-        Ok(lib) => doc.published = lib.map(Arc::new),
-        Err(e) => issues.push(format!("the published library was skipped: {e}")),
-    }
+    // Read from bytes: what is left out is kept compressed in memory.
+    let mut carried = Carried::new(None);
+    read_published(z, raw.as_deref_mut(), &images, &mut doc, &mut issues, &mut unpacked, &mut carried);
     let mut budget = MAX_VERSION_BYTES;
-    let versions = read_versions(z, raw.as_deref_mut(), "versions", &images, &mut issues, &mut budget, &mut unpacked);
-    let branches = read_branches(z, raw, &images, &mut issues, &mut unpacked);
+    let versions = read_versions(z, raw.as_deref_mut(), "versions", &images, &mut issues, &mut budget, &mut unpacked, &mut carried, None);
+    let branches = read_branches(z, raw, &images, &mut issues, &mut unpacked, &mut carried);
+    carried.bind_images(&images);
     // Images only the version history or branches use stay with them.
+    let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
+    doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
+    restore_image_dimensions(&text, &mut doc.images)?;
+    Ok(Loaded { doc, issues, versions, branches, images_past_budget, carried })
+}
+
+/// The published library into `doc.published`; one that can't be read is reported and carried.
+fn read_published<R: std::io::Read + std::io::Seek>(
+    z: &mut impl lantern_lantern_fig_format::NativeArchive,
+    raw: Option<&mut zip::ZipArchive<R>>,
+    images: &BTreeMap<String, ImageData>,
+    doc: &mut Document,
+    issues: &mut Vec<String>,
+    unpacked: &mut Unpacked,
+    carried: &mut Carried,
+) {
+    match library::read(z, images, unpacked) {
+        Ok(lib) => doc.published = lib.map(Arc::new),
+        Err(e) => {
+            let kept = raw.is_some_and(|r| {
+                carried.keep_library(r);
+                !carried.library_members().is_empty()
+            });
+            issues.push(format!("the published library was skipped: {e}{}", stays(kept)));
+        }
+    }
+}
+
+/// The images only the version history, the branches or what is `carried` use (not listed in the
+/// document's own image index `own`): they stay with them, out of the document.
+fn history_only_images(versions: &[Version], branches: &[Branch], carried: &Carried, own: Option<&BTreeSet<String>>) -> BTreeSet<String> {
     let branch_images =
         branches.iter().flat_map(|b| b.base.images.keys().chain(b.head.images.keys()).chain(b.versions.iter().flat_map(|v| v.images().keys())));
-    let history_only: BTreeSet<&String> = versions
+    versions
         .iter()
         .flat_map(|v| v.images().keys())
         .chain(branch_images)
-        .filter(|h| own_images.as_ref().is_some_and(|o| !o.contains(*h)))
-        .collect();
-    doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
-    restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, versions, branches, images_past_budget })
+        .chain(carried.history_images())
+        .filter(|h| own.is_some_and(|o| !o.contains(*h)))
+        .cloned()
+        .collect()
 }
 
 /// The archive's `images/` members by hash, within `budget`, and the ones that couldn't be read
@@ -768,9 +839,17 @@ fn report_lost_images(
     }
 }
 
+/// `; it stays in the file` when a left-out entry was `kept` for the next save.
+fn stays(kept: bool) -> &'static str {
+    if kept { "; it stays in the file" } else { "" }
+}
+
 /// The version history kept under `dir` in an archive (none when it has no index), keeping at
 /// most `budget` compressed bytes of snapshots. Damaged entries are skipped and reported in
-/// `issues`; nothing here fails the load.
+/// `issues`; nothing here fails the load. Versions with a valid id that are left out (past the
+/// count or the budget, or unreadable) go to `carried` (as versions of `branch`, if given) when
+/// `raw` can copy them, so saving the file keeps them.
+#[allow(clippy::too_many_arguments)]
 fn read_versions<R: std::io::Read + std::io::Seek>(
     z: &mut impl lantern_lantern_fig_format::NativeArchive,
     mut raw: Option<&mut zip::ZipArchive<R>>,
@@ -779,6 +858,8 @@ fn read_versions<R: std::io::Read + std::io::Seek>(
     issues: &mut Vec<String>,
     budget: &mut u64,
     unpacked: &mut Unpacked,
+    carried: &mut Carried,
+    branch: Option<&str>,
 ) -> Vec<Version> {
     let index_name = format!("{dir}/index.json");
     if !z.contains(&index_name) {
@@ -795,31 +876,40 @@ fn read_versions<R: std::io::Read + std::io::Seek>(
         }
     };
     let mut out: Vec<Version> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut past_count = false;
     for e in index.versions {
-        if out.len() >= MAX_VERSIONS {
-            issues.push(format!("only the first {MAX_VERSIONS} versions were kept"));
-            break;
-        }
-        let id = e.id.as_str();
-        if !is_valid_version_id(id) || out.iter().any(|v| v.id == id) {
+        if !is_valid_version_id(&e.id) || !seen.insert(e.id.clone()) {
             issues.push("a version with an invalid id was skipped".into());
             continue;
         }
+        let mut carry = |raw: Option<&mut zip::ZipArchive<R>>| raw.is_some_and(|r| carried.keep_version(r, dir, branch, e.clone()));
+        if out.len() >= MAX_VERSIONS {
+            let kept = carry(raw.as_deref_mut());
+            if !past_count {
+                past_count = true;
+                issues.push(format!("only the first {MAX_VERSIONS} versions were loaded{}", if kept { "; the others stay in the file" } else { "" }));
+            }
+            continue;
+        }
+        let id = e.id.as_str();
         let member_name = format!("{dir}/{id}.json");
         // `budget` bounds what history keeps in RAM, and a loaded version stays compressed, so it
         // counts compressed bytes. Counting the inflated JSON (as before compressed storage)
-        // skipped the newest snapshots of large files on open, and the next save then deleted
-        // them for good. Each member is still inflated once here, within MAX_MEMBER and the
-        // archive-wide `unpacked` limit, so a damaged version fails now.
+        // skipped the newest snapshots of large files on open. Each member is still inflated once
+        // here, within MAX_MEMBER and the archive-wide `unpacked` limit, so a damaged version fails
+        // now. A version left out is carried, so the next save doesn't delete it.
         let packed = z.compressed_size(&member_name).unwrap_or(0);
         if packed > *budget {
-            issues.push(format!("version `{id}` was skipped: the version history is over {MAX_VERSION_BYTES} bytes"));
+            let kept = carry(raw.as_deref_mut());
+            issues.push(format!("version `{id}` was skipped: the version history is over {MAX_VERSION_BYTES} bytes{}", stays(kept)));
             continue;
         }
         let json = match unpacked.read(z, &member_name, MAX_MEMBER) {
             Ok(j) => j,
             Err(err) => {
-                issues.push(format!("version `{id}` was skipped: {err}"));
+                let kept = carry(raw.as_deref_mut());
+                issues.push(format!("version `{id}` was skipped: {err}{}", stays(kept)));
                 continue;
             }
         };
@@ -831,7 +921,8 @@ fn read_versions<R: std::io::Read + std::io::Seek>(
             None => match version_store::StoredVersion::from_json_bytes(&json, version_images) {
                 Ok(s) => s,
                 Err(err) => {
-                    issues.push(format!("version `{id}` was skipped: {err}"));
+                    let kept = carry(raw.as_deref_mut());
+                    issues.push(format!("version `{id}` was skipped: {err}{}", stays(kept)));
                     continue;
                 }
             },
@@ -841,7 +932,8 @@ fn read_versions<R: std::io::Read + std::io::Seek>(
         // fallback, can exceed the member's size checked above): admit it only within budget.
         let kept = stored.compressed_len();
         if kept > *budget {
-            issues.push(format!("version `{id}` was skipped: the version history is over {MAX_VERSION_BYTES} bytes"));
+            let kept = carry(raw.as_deref_mut());
+            issues.push(format!("version `{id}` was skipped: the version history is over {MAX_VERSION_BYTES} bytes{}", stays(kept)));
             continue;
         }
         *budget -= kept;
@@ -852,19 +944,23 @@ fn read_versions<R: std::io::Read + std::io::Seek>(
             time: e.time,
             auto: e.auto,
             snapshot: Snapshot::Stored(stored),
+            packed: Arc::default(),
         });
     }
     out
 }
 
 /// The branches of an archive (none when it has no index), parsed. Damaged entries are skipped and
-/// reported in `issues`; nothing here fails the load.
+/// reported in `issues`; nothing here fails the load. Branches with a valid id that are left out
+/// (past the count, or unreadable within the budgets), and versions of loaded branches left out,
+/// go to `carried` when `raw` can copy them.
 fn read_branches<R: std::io::Read + std::io::Seek>(
     z: &mut impl lantern_lantern_fig_format::NativeArchive,
     mut raw: Option<&mut zip::ZipArchive<R>>,
     images: &BTreeMap<String, ImageData>,
     issues: &mut Vec<String>,
     unpacked: &mut Unpacked,
+    carried: &mut Carried,
 ) -> Vec<Branch> {
     if !z.contains(BRANCH_INDEX) {
         return Vec::new();
@@ -880,17 +976,23 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
         }
     };
     let mut out: Vec<Branch> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut past_count = false;
     let mut budget = MAX_VERSION_BYTES;
     for e in index.branches {
-        if out.len() >= MAX_BRANCHES {
-            issues.push(format!("only the first {MAX_BRANCHES} branches were kept"));
-            break;
-        }
-        let id = e.id.as_str();
-        if !is_valid_version_id(id) || out.iter().any(|b| b.id == id) {
+        if !is_valid_version_id(&e.id) || !seen.insert(e.id.clone()) {
             issues.push("a branch with an invalid id was skipped".into());
             continue;
         }
+        if out.len() >= MAX_BRANCHES {
+            let kept = raw.as_deref_mut().is_some_and(|r| carried.keep_branch(r, e.clone()));
+            if !past_count {
+                past_count = true;
+                issues.push(format!("only the first {MAX_BRANCHES} branches were loaded{}", if kept { "; the others stay in the file" } else { "" }));
+            }
+            continue;
+        }
+        let id = e.id.as_str();
         let mut snapshot = |part: &str, hashes: &[String]| -> Result<Arc<Document>, FormatError> {
             let json = unpacked.read(z, &format!("branches/{id}/{part}.json"), budget.min(MAX_MEMBER))?;
             budget = budget.saturating_sub(json.len() as u64);
@@ -903,10 +1005,13 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
         let (base, head) = match (snapshot("base", &e.base_images), snapshot("head", &e.head_images)) {
             (Ok(b), Ok(h)) => (b, h),
             (Err(err), _) | (_, Err(err)) => {
-                issues.push(format!("branch `{id}` was skipped: {err}"));
+                let kept = raw.as_deref_mut().is_some_and(|r| carried.keep_branch(r, e.clone()));
+                issues.push(format!("branch `{id}` was skipped: {err}{}", stays(kept)));
                 continue;
             }
         };
+        let dir = format!("branches/{id}/versions");
+        let versions = read_versions(z, raw.as_deref_mut(), &dir, images, issues, &mut budget, unpacked, carried, Some(id));
         out.push(Branch {
             id: id.to_string(),
             name: clip(&e.name, MAX_VERSION_NAME),
@@ -917,7 +1022,7 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
                 NativeBranchState::Merged => BranchState::Merged,
                 NativeBranchState::Archived => BranchState::Archived,
             },
-            versions: read_versions(z, raw.as_deref_mut(), &format!("branches/{id}/versions"), images, issues, &mut budget, unpacked),
+            versions,
             base,
             head,
         });
@@ -1198,16 +1303,15 @@ fn load_archive_lazy(
     // Read library, version history, and branches while the archive is still in `z`.
     let placeholder_keys: BTreeMap<String, ImageData> =
         member_entries.iter().map(|(h, _, _)| (h.clone(), ImageData::new(Arc::new(Vec::new()), 0, 0))).collect();
-    match library::read(&mut z, &placeholder_keys, &mut unpacked) {
-        Ok(lib) => doc.published = lib.map(Arc::new),
-        Err(e) => issues.push(format!("the published library was skipped: {e}")),
-    }
+    let mut raw = if has_extras(&z) { raw_file.and_then(|f| zip::ZipArchive::new(f).ok()) } else { None };
+    // Read from a file: what is left out is copied from it again when saved, not held in memory.
+    let mut carried = Carried::new(Some(path.to_path_buf()));
+    read_published(&mut z, raw.as_mut(), &placeholder_keys, &mut doc, &mut issues, &mut unpacked, &mut carried);
 
     let mut ver_budget = MAX_VERSION_BYTES;
-    let has_history = z.contains("versions/index.json") || z.contains(BRANCH_INDEX);
-    let mut raw = if has_history { raw_file.and_then(|f| zip::ZipArchive::new(f).ok()) } else { None };
-    let mut versions = read_versions(&mut z, raw.as_mut(), "versions", &placeholder_keys, &mut issues, &mut ver_budget, &mut unpacked);
-    let mut branches = read_branches(&mut z, raw.as_mut(), &placeholder_keys, &mut issues, &mut unpacked);
+    let mut versions =
+        read_versions(&mut z, raw.as_mut(), "versions", &placeholder_keys, &mut issues, &mut ver_budget, &mut unpacked, &mut carried, None);
+    let mut branches = read_branches(&mut z, raw.as_mut(), &placeholder_keys, &mut issues, &mut unpacked, &mut carried);
     // Drop the temporary raw-copy handle before handing `z.0` to ZipImageStore so Windows never
     // holds a second open handle to `path` across in-place renames.
     drop(raw);
@@ -1255,17 +1359,11 @@ fn load_archive_lazy(
         }
     }
 
-    let branch_images =
-        branches.iter().flat_map(|b| b.base.images.keys().chain(b.head.images.keys()).chain(b.versions.iter().flat_map(|v| v.images().keys())));
-    let history_only: BTreeSet<&String> = versions
-        .iter()
-        .flat_map(|v| v.images().keys())
-        .chain(branch_images)
-        .filter(|h| own_images.as_ref().is_some_and(|o| !o.contains(*h)))
-        .collect();
+    carried.bind_images(&images);
+    let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, versions, branches, images_past_budget })
+    Ok(Loaded { doc, issues, versions, branches, images_past_budget, carried })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1275,6 +1373,8 @@ pub fn load_file(path: &std::path::Path) -> Result<(Document, Vec<String>), Form
 
 #[cfg(test)]
 mod branch_tests;
+#[cfg(test)]
+mod carried_tests;
 #[cfg(test)]
 mod compact_tests;
 #[cfg(test)]

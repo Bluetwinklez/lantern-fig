@@ -18,13 +18,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lantern_fig_doc::{Document, ImageData, ImageLoader};
 
-use crate::{Branch, FormatError, Version, io_err, version_store};
+use crate::{Branch, Carried, FormatError, Version, io_err, version_store};
 
 static STREAM_STAGING: AtomicU64 = AtomicU64::new(0);
 
 /// The image written under each key for `(doc, versions, branches, published)`: the first one
 /// in the order [`save_file_with_history`] writes them.
 pub fn collect_live_images(doc: &Document, versions: &[Version], branches: &[Branch]) -> BTreeMap<String, ImageData> {
+    collect_live_images_carrying(doc, versions, branches, &Carried::default())
+}
+
+/// [`collect_live_images`] for [`save_file_carrying`], with the images what is `carried` uses.
+pub fn collect_live_images_carrying(doc: &Document, versions: &[Version], branches: &[Branch], carried: &Carried) -> BTreeMap<String, ImageData> {
     let mut keys = BTreeMap::new();
     let branch_images = branches.iter().flat_map(|b| [&b.base.images, &b.head.images].into_iter().chain(b.versions.iter().map(Version::images)));
     for (hash, img) in std::iter::once(&doc.images).chain(versions.iter().map(Version::images)).chain(branch_images).flatten() {
@@ -37,6 +42,12 @@ pub fn collect_live_images(doc: &Document, versions: &[Version], branches: &[Bra
             }
         }
     }
+    let live_branches: BTreeSet<&str> = branches.iter().map(|b| b.id.as_str()).collect();
+    for (hash, img) in carried.images_to_write(&live_branches, doc.published.is_some()) {
+        if ImageData::is_valid_key(hash) {
+            keys.entry(hash.clone()).or_insert_with(|| img.clone());
+        }
+    }
     keys
 }
 
@@ -45,8 +56,7 @@ pub fn collect_live_images(doc: &Document, versions: &[Version], branches: &[Bra
 fn matching_backing_stores(
     dest: &Path,
     doc: &Document,
-    versions: &[Version],
-    branches: &[Branch],
+    (versions, branches, carried): (&[Version], &[Branch], &Carried),
     extra: &[Arc<dyn ImageLoader>],
 ) -> Vec<Arc<dyn ImageLoader>> {
     let mut seen = BTreeSet::new();
@@ -63,6 +73,11 @@ fn matching_backing_stores(
     };
     let branch_images = branches.iter().flat_map(|b| [&b.base.images, &b.head.images].into_iter().chain(b.versions.iter().map(Version::images)));
     for (_, img) in std::iter::once(&doc.images).chain(versions.iter().map(Version::images)).chain(branch_images).flatten() {
+        if let Some(loader) = img.loader() {
+            consider(loader);
+        }
+    }
+    for img in carried.all_images() {
         if let Some(loader) = img.loader() {
             consider(loader);
         }
@@ -125,10 +140,27 @@ pub fn save_file_with_history<Held>(
     extra_stores: &[Arc<dyn ImageLoader>],
     before_replace: impl FnOnce() -> Result<Held, FormatError>,
 ) -> Result<u64, FormatError> {
+    save_file_carrying(doc, path, thumbnail_png, versions, branches, &Carried::default(), extra_stores, before_replace)
+}
+
+/// [`save_file_with_history`] also writing back, unchanged, what the file held that wasn't loaded
+/// ([`crate::Loaded::carried`]); what it copies from its source file is read before `path` is
+/// replaced. Fails, leaving `path` alone, when that can't be copied.
+#[allow(clippy::too_many_arguments)]
+pub fn save_file_carrying<Held>(
+    doc: &Document,
+    path: &Path,
+    thumbnail_png: Option<&[u8]>,
+    versions: &[Version],
+    branches: &[Branch],
+    carried: &Carried,
+    extra_stores: &[Arc<dyn ImageLoader>],
+    before_replace: impl FnOnce() -> Result<Held, FormatError>,
+) -> Result<u64, FormatError> {
     let (tmp, file) = create_staging(path).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
     let write_result = (|| -> Result<u64, FormatError> {
         let mut z = zip::ZipWriter::new(BufWriter::with_capacity(256 * 1024, file));
-        version_store::write_archive(&mut z, doc, thumbnail_png, versions, branches)?;
+        version_store::write_archive(&mut z, doc, thumbnail_png, versions, branches, carried)?;
         let mut buf = z.finish().map_err(io_err)?;
         buf.flush().map_err(io_err)?;
         let file = buf.into_inner().map_err(|e| io_err(e.into_error()))?;
@@ -149,7 +181,7 @@ pub fn save_file_with_history<Held>(
     // If saving over a file currently backing one or more ZipImageStores, coordinate the rename
     // through the backing store so its open read handle is dropped before rename (Windows safety)
     // and reopened on the new archive afterwards.
-    let stores = matching_backing_stores(path, doc, versions, branches, extra_stores);
+    let stores = matching_backing_stores(path, doc, (versions, branches, carried), extra_stores);
     if let Some((primary, others)) = stores.split_first() {
         #[cfg(windows)]
         for other in others {

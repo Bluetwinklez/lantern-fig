@@ -162,15 +162,30 @@ pub fn write_doc_with_history(
     (versions, branches): (&[lantern_fig_format::Version], &[lantern_fig_format::Branch]),
     io: &mut Io,
 ) -> CliResult<()> {
-    let history_lost = (!versions.is_empty() || !branches.is_empty())
-        .then(|| format!("the version history ({} versions, {} branches) was left out", versions.len(), branches.len()));
+    write_doc_carrying(doc, page, out, strict, (versions, branches, &lantern_fig_format::Carried::default()), io)
+}
+
+/// [`write_doc_with_history`] also writing back, unchanged, what the input file held that wasn't
+/// loaded (`carried`: versions, branches or a library past what is read from one file), which a
+/// format without a history leaves out too.
+pub fn write_doc_carrying(
+    doc: &Document,
+    page: NodeId,
+    out: &str,
+    strict: bool,
+    (versions, branches, carried): (&[lantern_fig_format::Version], &[lantern_fig_format::Branch], &lantern_fig_format::Carried),
+    io: &mut Io,
+) -> CliResult<()> {
+    let (all_versions, all_branches) = (versions.len() + carried.version_count(), branches.len() + carried.branch_count());
+    let history_lost = (all_versions > 0 || all_branches > 0 || !carried.is_empty())
+        .then(|| format!("the version history ({all_versions} versions, {all_branches} branches) was left out"));
     let e = ext(out);
     if lantern_fig_format::is_native_extension(&e) {
         if let Some(dir) = Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
             lantern_fig_engine::file_access::create_dir_all(dir).map_err(|e| CliError::Failed(e.to_string()))?;
         }
         let thumb = lantern_fig_engine::cmd::file::thumbnail(doc);
-        lantern_fig_engine::file_access::save_native_file(out, doc, thumb.as_deref(), versions, branches, &[], || Ok(()))
+        lantern_fig_engine::file_access::save_native_file_carrying(out, doc, thumb.as_deref(), (versions, branches, carried), &[], || Ok(()))
             .map_err(|e| CliError::Failed(e.to_string()))?;
         return Ok(());
     }
@@ -475,7 +490,7 @@ pub fn convert(input: &str, out: &str, strict: bool, io: &mut Io) -> CliResult<i
         .filter(|p| doc.pages.contains(p))
         .or_else(|| doc.first_page())
         .ok_or_else(|| CliError::Failed("the document has no pages".into()))?;
-    write_doc_with_history(doc, page, out, strict, (&loaded.versions, &loaded.branches), io)?;
+    write_doc_carrying(doc, page, out, strict, (loaded.versions.as_slice(), loaded.branches.as_slice(), &loaded.carried), io)?;
     outln!(io, "{out}");
     Ok(0)
 }
