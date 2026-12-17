@@ -46,7 +46,7 @@ impl FigApp {
         if crate::control_async::spawn_ui_save(self, Some(&path)) {
             return;
         }
-        if let Some(r) = self.run("file.saveAs", json!({"path": path})) {
+        if let Some(r) = self.run("file.saveAs", json!({"path": path, "overwrite": true})) {
             dialogs::file_saved(self, &r);
         }
     }
@@ -123,13 +123,14 @@ impl FigApp {
     pub fn save(&mut self) {
         // A branch tab saves its main file.
         let tab = lantern_fig_engine::branches::file_tab(&self.session);
-        // A path ending in .fig is never saved over silently: a .fig destination is an export copy.
+        // A path ending in .fig is never saved over silently (a .fig destination is an export copy), nor is
+        // one in another format (a Lantern Fig .json): Save asks for a native file.
         let native_path = self
             .session
             .docs
             .get(tab)
             .and_then(|d| d.path.as_deref())
-            .is_some_and(|path| !Path::new(path).extension().and_then(OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("fig")));
+            .is_some_and(|path| !Path::new(path).extension().and_then(OsStr::to_str).is_some_and(|e| !lantern_fig_format::is_native_extension(e)));
         if native_path {
             if let Some(r) = self.run("file.save", json!({})) {
                 self.toast_saved(&r);

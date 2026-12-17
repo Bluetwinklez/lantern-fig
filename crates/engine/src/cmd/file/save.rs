@@ -235,7 +235,9 @@ fn save_to(s: &mut Session, path: Option<String>, overwrite: bool) -> Result<Val
         let out = json!({"name": name, "bytes": bytes.len(), "data": base64::engine::general_purpose::STANDARD.encode(&bytes)});
         return Ok(with_font_warning(&ds.doc, out));
     };
+    let path = native_target(&path)?;
     check_destination(s, i, &path, overwrite)?;
+    refuse_foreign_overwrite(s, i, &path, overwrite)?;
     if let Some(uid) = s.docs.get(i).map(|ds| ds.uid) {
         cancel_saves(s, uid);
     }
@@ -323,8 +325,14 @@ impl PreparedNativeSave {
         let Some(path) = string(p, "path").or_else(|| ds.path.clone()).filter(|path| ds.preview.is_none() && ext(path) != "fig") else {
             return Ok(None);
         };
+        // The tab's own file in another format (a Lantern Fig `.json`): `file.save` itself asks for Save as.
+        if string(p, "path").is_none() && !ext(&path).is_empty() && !lantern_fig_format::is_native_extension(&ext(&path)) {
+            return Ok(None);
+        }
         let overwrite = p.get("overwrite").and_then(Value::as_bool) == Some(true);
+        let path = native_target(&path)?;
         check_destination(s, i, &path, overwrite)?;
+        refuse_foreign_overwrite(s, i, &path, overwrite)?;
         Self::prepare_tab(s, i, path, overwrite).map(Some)
     }
 
@@ -335,8 +343,10 @@ impl PreparedNativeSave {
         if ext(path) == "fig" || s.docs.get(i).is_some_and(|d| d.preview.is_some() || d.text_preview.is_some()) {
             return Ok(None);
         }
-        check_destination(s, i, path, false)?;
-        Self::prepare_tab(s, i, path.to_owned(), false).map(Some)
+        // The picker already confirmed replacing an existing file.
+        let path = native_target(path)?;
+        check_destination(s, i, &path, false)?;
+        Self::prepare_tab(s, i, path, false).map(Some)
     }
 
     /// Use the same streamed atomic save and cancellation gate for automatic and explicit writes.
@@ -469,6 +479,43 @@ fn check_destination(s: &Session, i: usize, path: &str, overwrite: bool) -> Resu
     Ok(())
 }
 
+/// The file a native save writes for `path`: a bare name gets `.lfig`, a native extension is kept,
+/// and any other extension is refused (a save never writes native data over a PNG, a text file, ...).
+fn native_target(path: &str) -> Result<String> {
+    let e = ext(path);
+    if e.is_empty() {
+        return Ok(format!("{}.{}", path.trim_end_matches('.'), lantern_fig_format::EXTENSION));
+    }
+    if lantern_fig_format::is_native_extension(&e) {
+        return Ok(path.to_owned());
+    }
+    Err(EngineError::Other(format!(
+        "{}: a save writes .{} files (or a .fig export copy), not .{e}",
+        file_stem(path),
+        lantern_fig_format::EXTENSION
+    )))
+}
+
+/// Refuse (without `overwrite`) replacing a file that exists and isn't tab `i`'s own file.
+#[cfg(not(target_arch = "wasm32"))]
+fn refuse_foreign_overwrite(s: &Session, i: usize, path: &str, overwrite: bool) -> Result<()> {
+    if overwrite {
+        return Ok(());
+    }
+    // Outside the automation roots the answer is the roots' refusal, never whether a file is there.
+    let target = crate::file_access::allow(path, crate::file_access::Access::Write)?;
+    let own = s.docs.get(i).and_then(|ds| ds.path.as_deref()).is_some_and(|p| crate::file_access::same_file(p, path));
+    if !own && std::fs::symlink_metadata(target).is_ok() {
+        return Err(EngineError::Other(format!("{} already exists and is not this document's file: pass `overwrite: true` to replace it", file_stem(path))));
+    }
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn refuse_foreign_overwrite(_s: &Session, _i: usize, _path: &str, _overwrite: bool) -> Result<()> {
+    Ok(())
+}
+
 /// Save to an explicit or current native path, retaining the explicit overwrite opt-in and
 /// requesting Save as when no usable native path exists.
 pub(super) fn save(s: &mut Session, p: &Value) -> Result<Value> {
@@ -483,6 +530,11 @@ pub(super) fn save(s: &mut Session, p: &Value) -> Result<Value> {
             s.request_ui("dialog.saveAs", json!({}));
             Err(EngineError::Disabled("file.save".into(), "the saved path ends in .fig: choose Save as or pass `path`".into()))
         }
+        // A document opened from another format (a Lantern Fig `.json`) is saved as a native file of its own.
+        Some(path) if !ext(&path).is_empty() && !lantern_fig_format::is_native_extension(&ext(&path)) => {
+            s.request_ui("dialog.saveAs", json!({}));
+            Err(EngineError::Disabled("file.save".into(), format!("the file's path ends in .{}: choose Save as or pass `path`", ext(&path))))
+        }
         Some(path) => save_to(s, Some(path), overwrite),
         None => {
             s.request_ui("dialog.saveAs", json!({}));
@@ -493,13 +545,7 @@ pub(super) fn save(s: &mut Session, p: &Value) -> Result<Value> {
 
 pub(super) fn save_as(s: &mut Session, p: &Value) -> Result<Value> {
     match string(p, "path") {
-        Some(mut path) => {
-            if ext(&path).is_empty() {
-                path.push('.');
-                path.push_str(lantern_fig_format::EXTENSION);
-            }
-            save_to(s, Some(path), false)
-        }
+        Some(path) => save_to(s, Some(path), p.get("overwrite").and_then(Value::as_bool) == Some(true)),
         None if wants_data(p) => save_to(s, None, false),
         None => {
             s.request_ui("dialog.saveAs", json!({}));

@@ -111,7 +111,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "file.save",
             "Save",
-            "{path?, overwrite? (replace what another app wrote to the file since it was opened or saved: without it that save is refused)} (programmatic saves need a path the first time); a .fig path writes an experimental export copy of the shown document with `warnings`, keeping the native path, unsaved changes and version preview",
+            "{path?, overwrite? (replace what another app wrote to the file since it was opened or saved, or a file that exists and isn't this document's own: without it that save is refused)} (only .lfig/.figcraft files: a bare name gets .lfig, other extensions are refused) (programmatic saves need a path the first time); a .fig path writes an experimental export copy of the shown document with `warnings`, keeping the native path, unsaved changes and version preview",
             false,
             save
         ),
@@ -528,6 +528,8 @@ mod background_save_tests;
 
 #[cfg(test)]
 mod staging_write_tests;
+#[cfg(test)]
+mod save_target_tests;
 
 #[cfg(test)]
 mod thumbnail_tests;
