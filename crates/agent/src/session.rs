@@ -664,7 +664,7 @@ pub fn approval(tool: &str, args: &Value) -> Option<String> {
         "component_mappings" => Some("reads a code project".into()),
         "run_command" => {
             let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
-            command_reason(cmd).or_else(|| if cmd == "command.batch" { batch_reason(args.get("params"), 0) } else { None })
+            command_reason(cmd, args.get("params"), 0)
         }
         "batch" => batch_reason(Some(args), 0),
         _ => None,
@@ -679,11 +679,28 @@ fn batch_reason(params: Option<&Value>, depth: usize) -> Option<String> {
     }
     params?.get("commands")?.as_array()?.iter().find_map(|step| {
         let cmd = step.get("command").and_then(Value::as_str).unwrap_or("");
-        command_reason(cmd).or_else(|| if cmd == "command.batch" { batch_reason(step.get("params"), depth + 1) } else { None })
+        command_reason(cmd, step.get("params"), depth + 1)
     })
 }
 
-fn command_reason(cmd: &str) -> Option<String> {
+fn command_reason(cmd: &str, params: Option<&Value>, depth: usize) -> Option<String> {
+    if depth > 16 {
+        return Some("runs deeply nested commands".into());
+    }
+    if cmd == "command.batch" {
+        return batch_reason(params, depth);
+    }
+    if cmd == "text.preview" {
+        let params = params?;
+        let inner = params.get("command").and_then(Value::as_str)?;
+        return command_reason(inner, params.get("params"), depth + 1);
+    }
+    if ["path", "dir", "folder"].into_iter().any(|key| {
+        params.is_some_and(|p| p.get(key).is_some())
+            || lantern_fig_engine::cmd::param_names(cmd).is_some_and(|names| names.contains(&key))
+    }) {
+        return Some("reads or writes a file".into());
+    }
     let file = [
         "file.open",
         "file.save",
@@ -716,10 +733,13 @@ fn command_reason(cmd: &str) -> Option<String> {
     if cmd == "icons.download" {
         return Some("downloads an icon library".into());
     }
+    if matches!(cmd, "board.linkPreview" | "board.openLink" | "text.openLink" | "help.checkForUpdates") {
+        return Some("opens a link or contacts an online service".into());
+    }
     if cmd.starts_with("variable.import") || cmd.starts_with("variable.export") || cmd.starts_with("codeConnect.") {
         return Some("reads or writes a file".into());
     }
-    if cmd == "image.place" || cmd == "image.replace" {
+    if matches!(cmd, "image.place" | "image.replace" | "image.editInLanternPhoto" | "image.syncEdits") {
         return Some("reads an image file".into());
     }
     None
@@ -797,6 +817,23 @@ mod tests {
         assert!(approval("batch", &nested).is_some());
         assert!(approval("run_command", &json!({"command": "command.batch", "params": nested})).is_some());
         assert!(approval("batch", &json!({"commands": [{"command": "node.set"}]})).is_none());
+    }
+
+    #[test]
+    fn ask_mode_requires_allow_for_files_and_network() {
+        for (command, params) in [
+            ("image.editInLanternPhoto", json!({"path":"work.png"})),
+            ("component.playground", json!({"path":"playground.html"})),
+            ("text.loadFont", json!({"path":"font.ttf"})),
+            ("inspect.compare", json!({"path":"capture.png"})),
+            ("board.linkPreview", json!({})),
+            ("data.fill", json!({"dir":"exports"})),
+            ("node.set", json!({"folder":"folder"})),
+        ] {
+            let step = json!({"command":command,"params":params});
+            assert!(approval("run_command", &step).is_some(), "{command}");
+            assert!(approval("batch", &json!({"commands":[step]})).is_some(), "{command} in a batch");
+        }
     }
 
     #[test]

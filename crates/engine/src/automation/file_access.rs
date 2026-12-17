@@ -83,6 +83,9 @@ impl Roots {
             Access::Read => ([self.read.as_slice(), self.write.as_slice()].concat(), "read"),
             Access::Write => (self.write.clone(), "written"),
         };
+        if roots.is_empty() {
+            return Err(outside(&asked, &roots, what));
+        }
         if cfg!(windows) {
             match refused_unresolved(path, &roots) {
                 Some(Unresolved::Spelled(Refused::Network)) => {

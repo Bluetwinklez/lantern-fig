@@ -142,6 +142,11 @@ const DENIED: &[&str] = &[
     // Opens files in new windows.
     "window.",
     "view.theme",
+    "image.editInLanternPhoto",
+    "image.syncEdits",
+    "board.linkPreview",
+    "font.download",
+    "icons.download",
 ];
 /// Read-only exceptions to [`DENIED`].
 const ALLOWED: &[&str] = &["doc.list", "version.list"];
@@ -167,18 +172,12 @@ fn refusal(m: &Manifest, command: &str, params: &Value) -> Option<String> {
     if writes_widget_data(params, 0) {
         return Some(format!("plugins can't write `{}…` layer data", crate::widgets::DATA_PREFIX));
     }
-    if command == "image.place" && get(params, "path").is_some() {
-        return Some("plugins can't read files: pass the image as `data`".into());
-    }
-    if command == "text.loadFont" && get(params, "path").is_some() {
-        return Some("plugins can't read files: pass the font as `data`".into());
-    }
-    // `path` here is a file on disk (elsewhere it is a vector path or an action's place).
-    if matches!(command, "variable.export" | "codeConnect.export" | "component.playground") && get(params, "path").is_some() {
-        return Some("plugins can't write files: leave out `path` to get the result back".into());
-    }
-    if command == "codeConnect.import" && get(params, "path").is_some() {
-        return Some("plugins can't read files: pass the connections as `json`".into());
+    // A shipped library's `path` names a manifest asset. The host resolves it separately.
+    if let Some(key) = ["path", "dir", "folder"]
+        .into_iter()
+        .find(|&key| !(ships_libraries && key == "path") && params.get(key).is_some())
+    {
+        return Some(format!("plugins can't pass `{key}` to `{command}`"));
     }
     // Variables JSON may be given as a path: only objects and JSON text for plugins.
     if command == "variable.import" && get(params, "variables").and_then(Value::as_str).is_some_and(|t| !t.trim_start().starts_with('{')) {
@@ -319,7 +318,8 @@ impl lantern_fig_plugin::Host for EngineHost<'_> {
         let (params, own) = if command == "library.add" { shipped_library(self.s, self.manifest, &params)? } else { (params, false) };
         let read_only = self.manifest.permissions.access == Access::Read;
         let ui_before = self.s.ui_requests.len();
-        let r = as_app(own, || {
+        let roots = Arc::new(crate::file_access::Roots::none());
+        let run = || {
             self.s.grouped(command, |s| {
                 let doc = s.ds()?.doc.clone();
                 let v = s.execute(command, &params)?;
@@ -333,7 +333,13 @@ impl lantern_fig_plugin::Host for EngineHost<'_> {
                 }
                 Ok(v)
             })
-        });
+        };
+        // Only the host-resolved library asset retains its existing file access.
+        let r = if command == "library.add" {
+            as_app(own, run)
+        } else {
+            crate::file_access::confined(Some(&roots), run)
+        };
         r.map(|mut v| {
             // A plugin gets the open files' and libraries' names, not where they are on disk or
             // the share links (with their tokens) that reach them (#1117).
@@ -864,6 +870,42 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod refusal_tests {
     use super::*;
+
+    #[test]
+    fn plugins_refuse_file_and_network_commands_at_the_host_boundary() {
+        use lantern_fig_plugin::Host as _;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for access in ["read", "write"] {
+            let m = Manifest::parse(
+                &json!({"id":"x.y","name":"X","main":"plugin.wasm","permissions":{"access":access}}).to_string(),
+            )
+            .unwrap();
+            let mut host = EngineHost { s: &mut s, manifest: &m, saves: 0, requests: 0 };
+            for (command, params) in [
+                ("image.editInLanternPhoto", json!({"path":"unused.png"})),
+                ("image.editInLanternPhoto", json!({})),
+                ("image.syncEdits", json!({})),
+                ("image.replace", json!({"path":"unused.png"})),
+                ("inspect.compare", json!({"path":"unused.png"})),
+                ("board.linkPreview", json!({})),
+            ] {
+                let why = host.call(command, &params.to_string()).unwrap_err();
+                assert_eq!(Some(why), refusal(&m, command, &params), "{access}: {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn plugins_refuse_path_parameters_across_the_command_registry() {
+        let m = Manifest::parse(r#"{"id":"x.y","name":"X","main":"plugin.wasm","permissions":{"access":"write"}}"#).unwrap();
+        for command in crate::all_commands() {
+            for key in ["path", "dir", "folder"] {
+                let params = json!({(key): "unused"});
+                assert!(refusal(&m, command.id, &params).is_some(), "{}: {key}", command.id);
+            }
+        }
+    }
 
     #[test]
     fn read_only_plugin_cannot_publish_to_server() {
