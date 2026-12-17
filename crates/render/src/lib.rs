@@ -98,7 +98,25 @@ pub struct Options {
 pub(crate) fn new_pixmap(w: u32, h: u32) -> Option<Pixmap> {
     let w = w.clamp(1, 16_384);
     let h = h.clamp(1, 16_384);
+    // Refused before anything is allocated: a failed allocation aborts the process.
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return None;
+    }
     Pixmap::new(w, h)
+}
+
+/// The most pixels (width times height) a render or export image can have: 128 megapixels, 512 MB
+/// of RGBA (and the encoder makes a second copy).
+pub const MAX_PIXELS: u64 = 128_000_000;
+
+/// `Ok` when a `w` x `h` pixel image is within [`MAX_PIXELS`], else the "export too large (WxH)"
+/// error. Checked before any pixel buffer is allocated.
+pub fn check_pixels(w: f64, h: f64) -> Result<(), String> {
+    if w.is_finite() && h.is_finite() && w * h <= MAX_PIXELS as f64 {
+        return Ok(());
+    }
+    let side = |v: f64| if v.is_finite() { format!("{}", v as u64) } else { "?".to_string() };
+    Err(format!("export too large ({}x{} px; at most {} megapixels)", side(w), side(h), MAX_PIXELS / 1_000_000))
 }
 
 /// The largest backdrop radius (background blur, glass: see [`lantern_fig_doc::Effect::backdrop_radius`])
@@ -500,7 +518,8 @@ pub fn render_node_at(doc: &Document, id: NodeId, scale: f64, time: f64) -> Opti
 }
 
 /// Rasterise `ids` (bottom to top) over page area `b` at `scale` (export): the image starts at the
-/// area's top-left and its sides round up to whole pixels. `None` past 16384 pixels a side.
+/// area's top-left and its sides round up to whole pixels. `None` past 16384 pixels a side, or
+/// past [`MAX_PIXELS`] in all.
 pub fn render_area(doc: &Document, ids: &[NodeId], b: Rect, scale: f64) -> Option<Pixmap> {
     area_at(doc, ids, None, b, scale, 0.0)
 }
@@ -543,7 +562,7 @@ fn area_at(doc: &Document, ids: &[NodeId], over: Option<(&[NodeId], (f64, f64))>
     let (w, h) = area_pixels(b, scale);
     let scale = area_scale(scale);
     let max = f64::from(MAX_AREA_SIDE);
-    if !(w <= max && h <= max && b.x0.is_finite() && b.y0.is_finite()) {
+    if !(w <= max && h <= max && b.x0.is_finite() && b.y0.is_finite()) || check_pixels(w, h).is_err() {
         return None;
     }
     let view = View { origin: (b.x0, b.y0), scale, width: w as u32, height: h as u32 };

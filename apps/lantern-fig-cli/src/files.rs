@@ -105,6 +105,8 @@ pub fn render_page(doc: &Document, page: NodeId, scale: f64) -> CliResult<lanter
         width: (b.width() * scale).ceil().max(1.0) as u32,
         height: (b.height() * scale).ceil().max(1.0) as u32,
     };
+    // Before any pixel buffer exists: a failed allocation aborts the process.
+    lantern_fig_render::check_pixels(f64::from(view.width), f64::from(view.height)).map_err(CliError::Failed)?;
     lantern_fig_render::render_view(doc, page, &view, &Default::default()).ok_or_else(|| CliError::Failed("render failed".into()))
 }
 
@@ -680,6 +682,15 @@ mod tests {
         let pm = render_page(&doc, page_named(&doc, None).unwrap(), 1.0).unwrap();
         assert_eq!((pm.width(), pm.height()), (40, 30));
         assert!(render_page(&doc, divider, 1.0).is_err());
+    }
+
+    #[test]
+    fn render_past_the_pixel_cap_says_the_export_is_too_large() {
+        let mut doc = Document::new("big");
+        let page = doc.first_page().unwrap();
+        doc.create(page, lantern_fig_doc::NodeKind::Frame, "Frame", 0.0, 0.0, 400.0, 300.0).unwrap();
+        let err = render_page(&doc, page, 64.0).unwrap_err();
+        assert!(matches!(&err, CliError::Failed(m) if m.starts_with("export too large (")), "{err:?}");
     }
 
     #[test]

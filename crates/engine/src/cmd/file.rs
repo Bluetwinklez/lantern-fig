@@ -441,7 +441,10 @@ pub fn export_file(doc: &Document, ids: &[NodeId], setting: &ExportSetting, scal
             let mut pix = lantern_fig_render::render_area_over(doc, &drawn, &page, area, scale).ok_or_else(|| {
                 let (w, h) = lantern_fig_render::area_pixels(area, scale);
                 let max = lantern_fig_render::MAX_AREA_SIDE;
-                EngineError::Other(if w > f64::from(max) || h > f64::from(max) {
+                let too_large = lantern_fig_render::check_pixels(w, h).err();
+                EngineError::Other(if w <= f64::from(max) && h <= f64::from(max) && let Some(e) = too_large {
+                    format!("{e}. Use a smaller scale, or export as PDF or SVG")
+                } else if w > f64::from(max) || h > f64::from(max) {
                     format!(
                         "{} export is limited to {max} px per side; this one is {w} x {h} px. Use a smaller scale, or export as PDF or SVG",
                         setting.format.label()
