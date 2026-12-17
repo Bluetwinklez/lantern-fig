@@ -79,9 +79,8 @@
           <Extension Id="lfig" ContentType="application/x-lantern-fig">
             <Verb Id="open" Command="Open" TargetFile="LanternFigExe" Argument="&quot;%1&quot;" />
           </Extension>
-          <Extension Id="figcraft" ContentType="application/x-figcraft">
-            <Verb Id="open" Command="Open" TargetFile="LanternFigExe" Argument="&quot;%1&quot;" />
-          </Extension>
+          <!-- This alias uses the open verb already registered on LanternFig.Document. -->
+          <Extension Id="figcraft" ContentType="application/x-figcraft" />
         </ProgId>
         <!-- SVG and images: offered under "Open with", never forced as the default. -->
         <ProgId Id="LanternFig.Image" Description="Image" Icon="LanternFigExe" IconIndex="0" />
