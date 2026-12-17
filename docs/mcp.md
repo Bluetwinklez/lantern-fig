@@ -1103,6 +1103,9 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   had their own).
 - `pref.autoSave {on?}`: files that have a path save themselves a few seconds after they change
   (off by default; the desktop app's timer does it, so scripts still call `file.save`).
+- `pref.autoUpdateCheck {on?}`: the desktop app asks for a newer release by itself when it starts
+  (off by default, read at start; Preferences ▸ Check for updates automatically). Help ▸ Check for
+  Updates checks on request either way.
 - `pref.startOnHome {on?}`: the desktop app starts on the Home screen instead of reopening the
   windows and tabs open when it last quit (off by default; with nothing to reopen it starts on the
   Home screen too; files named on the command line still open, and with nothing open `--control`
