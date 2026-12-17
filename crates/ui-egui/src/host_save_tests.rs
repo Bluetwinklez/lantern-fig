@@ -49,7 +49,7 @@ fn save_keeps_the_name_the_host_opened() {
 fn save_as_uses_the_document_s_own_name() {
     let (mut app, got) = app(Some("client.figcraft"));
     app.save_as_dialog();
-    assert_eq!(got.lock().unwrap().as_slice(), ["Original.figcraft"]);
+    assert_eq!(got.lock().unwrap().as_slice(), ["Original.lfig"]);
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn without_a_host_file_or_for_a_copy_format_save_is_a_save_as() {
     for file in [None, Some("design.json"), Some("export.fig")] {
         let (mut app, got) = app(file);
         app.save();
-        assert_eq!(got.lock().unwrap().as_slice(), ["Original.figcraft"], "{file:?}");
+        assert_eq!(got.lock().unwrap().as_slice(), ["Original.lfig"], "{file:?}");
     }
 }
 
@@ -109,7 +109,7 @@ fn a_save_the_host_has_not_confirmed_keeps_the_unsaved_changes() {
     let (name, file) = documents.borrow_mut().remove(0);
     app.document_stored(&name, file);
     assert!(!app.session.ds().unwrap().is_dirty());
-    assert_eq!(toast(&app), "Saved Original.figcraft");
+    assert_eq!(toast(&app), "Saved Original.lfig");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_save_the_host_did_not_store_stays_unsaved_and_says_why() {
     app.document_not_stored(&name, "you can only view this file");
     assert!(app.session.ds().unwrap().is_dirty());
     let error = app.ui.last_error.clone().unwrap_or_default();
-    assert!(error.contains("Original.figcraft") && error.contains("you can only view this file"), "{error}");
+    assert!(error.contains("Original.lfig") && error.contains("you can only view this file"), "{error}");
 }
 
 #[test]
@@ -161,5 +161,5 @@ fn a_host_confirmed_save_says_when_its_font_record_may_be_incomplete() {
     app.save_as_dialog();
     let (name, file) = documents.borrow_mut().remove(0);
     app.document_stored(&name, file);
-    assert!(toast(&app).starts_with("Saved Original.figcraft. Some fonts may be missing"), "{}", toast(&app));
+    assert!(toast(&app).starts_with("Saved Original.lfig. Some fonts may be missing"), "{}", toast(&app));
 }

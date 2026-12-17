@@ -422,7 +422,7 @@ fn save_waits_for_a_panel_field_to_commit() {
 #[test]
 fn save_asks_where_for_an_untitled_file_and_closes_once_saved() {
     let d = temp_dir("untitled");
-    let path = d.join("new.figcraft");
+    let path = d.join("new.lfig");
     let (ctx, mut app, asked) = asking(None, vec![path.clone()]);
     crate::windows::answer_close(&mut app, &ctx, crate::windows::CloseAnswer::Save);
     settle(&ctx, &mut app);
@@ -475,7 +475,7 @@ fn one_save_saves_every_untitled_file_of_the_window_then_closes() {
     // Two new files with changes: Save asks where for each in turn, then the window closes,
     // without asking the question again in between (#1173 review).
     let d = temp_dir("two");
-    let (a, b) = (d.join("a.figcraft"), d.join("b.figcraft"));
+    let (a, b) = (d.join("a.lfig"), d.join("b.lfig"));
     let (ctx, mut app, asked) = asking(None, vec![a.clone(), b.clone()]);
     app.session.execute("file.new", &json!({"name": "Second"})).unwrap();
     app.session.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap();

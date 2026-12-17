@@ -61,7 +61,7 @@ fn two_files(tag: &str) -> (FigApp, PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("lantern-fig-async-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("a.figcraft");
+    let path = dir.join("a.lfig");
     let mut app = FigApp::new(Session::empty(), Box::new(Picks(path.clone())));
     for _ in 0..2 {
         app.session.execute("file.new", &serde_json::json!({})).unwrap();

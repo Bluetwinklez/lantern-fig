@@ -16,7 +16,7 @@ lowercase (`lantern-fig-<version>-<platform>-<arch>.<ext>`, `io.github.bluetwink
 | Display name | Lantern Fig |
 | Packages / binaries | `lantern-fig` (app), `lantern-fig-cli` (headless CLI), `lantern-fig-web` (browser) |
 | Bundle / app id | `io.github.bluetwinklez.lantern-fig` (CLI signing identifier `io.github.bluetwinklez.lantern-fig-cli`) |
-| Native document | `.figcraft`, MIME `application/x-figcraft`, UTI `io.github.bluetwinklez.lantern-fig.document` |
+| Native document | `.lfig` (legacy `.figcraft`), MIME `application/x-lantern-fig` (alias `application/x-figcraft`), UTI `io.github.bluetwinklez.lantern-fig.document` |
 | Also opens | `.svg`, `.png`, `.jpg`/`.jpeg`, `.sketch`, `.fig`, `.jam` ("Open with", never the default app; `.fig` and `.jam` are claimed by extension, as "Design File" / `application/x-fig-design` and `application/x-jam-board`) |
 | WiX UpgradeCode | `751EBC1D-A971-5381-83FF-E7A792D50AAC` (fixed forever; never reuse it in another app) |
 | Linux categories | `Graphics;2DGraphics;VectorGraphics;X-Design;` (`Design` isn't a registered freedesktop category, so `desktop-file-validate` rejects it) |

@@ -18,7 +18,7 @@ Failures exit with 1. The CLI never panics on input.
 
 A value that starts with `-` is written with `=`, for example `--filter=--json`, so an option never
 takes the next option as its value. Put options before `--` to pass a filename beginning with a
-dash, for example `lantern-fig-cli info --json -- --drawing.figcraft`. Every argument after `--` is
+dash, for example `lantern-fig-cli info --json -- --drawing.lfig`. Every argument after `--` is
 literal, including a filename named `--no-system-fonts`.
 
 Exit codes: 0 for success, 1 for a failure, 2 for a usage error, and 128 plus the signal number
@@ -118,8 +118,8 @@ so are `.sketch` files saved by Sketch 48 or newer;
 `info` lists what wasn't imported as `note:` lines.
 
 ```text
-$ lantern-fig-cli info app.figcraft
-app.figcraft — App (412 nodes, 6 styles, 12 variables, 3 images)
+$ lantern-fig-cli info app.lfig
+app.lfig — App (412 nodes, 6 styles, 12 variables, 3 images)
 page 1 "Screens": 380 nodes, 4 top-level
   2 FRAME "Home" 393.0×852.0
   …
@@ -164,7 +164,7 @@ are identical.
   left out (comments, Developer Mode data, some bindings and settings…) is printed as `note:` lines;
   `docs/file-format-parity.md` lists what was checked and what is unchecked.
 - `--format xml` (or an `<out>` ending in `.xml`) writes an Android Vector Drawable, e.g.
-  `lantern-fig-cli export app.figcraft --node Icon -o ic_icon.xml`. What the format can't draw is
+  `lantern-fig-cli export app.lfig --node Icon -o ic_icon.xml`. What the format can't draw is
   printed as `note:` lines; `--vd-compat` picks how it's handled: `bestEffort` (default:
   approximated), `exact` (left out) or `ignore` (no notes: overlapping layer opacity is dropped,
   even-odd fills keep `fillType="evenOdd"`, diamond gradients are left out). See
@@ -213,28 +213,28 @@ case-sensitive exact match on the chosen page, then an exact match elsewhere in 
 If neither exists, it uses the first case-insensitive substring match on the chosen page.
 
 ```sh
-lantern-fig-cli export app.figcraft -o exports/ --scale 2
-lantern-fig-cli export app.figcraft -o hero.svg --node "Hero"
-lantern-fig-cli export app.figcraft -o screens.pdf --page "Screens"
-lantern-fig-cli export app.figcraft -o poster.pdf --node "Poster" --bleed 3mm --crop-marks --cmyk
-lantern-fig-cli export app.figcraft -o handoff.fig
+lantern-fig-cli export app.lfig -o exports/ --scale 2
+lantern-fig-cli export app.lfig -o hero.svg --node "Hero"
+lantern-fig-cli export app.lfig -o screens.pdf --page "Screens"
+lantern-fig-cli export app.lfig -o poster.pdf --node "Poster" --bleed 3mm --crop-marks --cmyk
+lantern-fig-cli export app.lfig -o handoff.fig
 ```
 
 ### `convert <in> <out> [--in-place] [--strict]`
 
-By extension. Inputs: `.figcraft`, `.json` (Lantern Fig or REST API file JSON), `.fig` (best effort), `.sketch` (Sketch 48 or newer, best effort),
+By extension. Inputs: `.lfig`, legacy `.figcraft`, `.json` (Lantern Fig or REST API file JSON), `.fig` (best effort), `.sketch` (Sketch 48 or newer, best effort),
 `.xd` (Adobe XD, best effort), `.penpot` (Penpot 2.x archive, best effort), `.svg` (an editable frame: groups,
 shapes, text, gradients, masks and effects; `info` lists what it left out as `note:` lines), `.png/.jpg/.webp/.gif/.tif/.bmp`
 (an image layer), camera raw files (`.rw2`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.raf`, `.orf`, `.dng` and the other
 containers lantern-raw reads: an image layer of the picture developed with the camera's as-shot white balance and a
-neutral tone curve; the document keeps that picture, not the raw file). Outputs: `.figcraft`, `.json` (Lantern Fig JSON, pretty-printed), `.svg`,
+neutral tone curve; the document keeps that picture, not the raw file). Outputs: `.lfig`, `.json` (Lantern Fig JSON, pretty-printed), `.svg`,
 `.png/.jpg/.webp` (the current page rendered at 1x with its background), `.pdf` (the current page's
 frames, one page each), `.fig` (the whole file, experimental, as `export --format fig`), `.penpot`
 (the whole file as a Penpot 2.x archive, as `export --format penpot`).
 
 When converting from a `.penpot` file, import warnings are printed to stderr as `note:` lines.
 `--strict` refuses to write a `.fig` or `.penpot` `<out>` that would leave out or change content,
-as for `export` (a `.figcraft` `<out>` keeps everything); with other outputs it is a usage error.
+as for `export` (a `.lfig` `<out>` keeps everything); with other outputs it is a usage error.
 
 ### `render <file> -o <out.png> [--scale N] [--page NAME]`
 
@@ -268,7 +268,7 @@ created ([Step references](mcp.md#step-references) has the rules):
 ```
 
 The result lines are printed once the script is through, so none of them reports work a later step
-took back. `--strict` (with `--out` ending in `.fig`, `.penpot` or `.figcraft`) refuses to save a
+took back. `--strict` (with `--out` ending in `.fig`, `.penpot` or `.lfig`) refuses to save a
 result that would leave out or change content, as for `export`: the result lines are printed, the
 file is not written, and the command exits 1.
 
@@ -305,8 +305,8 @@ them and `file.newFromTemplate` opens one as the document the following steps (a
 
 ```sh
 echo '[{"command": "file.newFromTemplate", "params": {"template": "dashboard"}}]' > start.json
-lantern-fig-cli run start.json --out dashboard.figcraft
-lantern-fig-cli export dashboard.figcraft -o dashboard.png
+lantern-fig-cli run start.json --out dashboard.lfig
+lantern-fig-cli export dashboard.lfig -o dashboard.png
 ```
 
 ### Confining a run: `--automation-read-root DIR` / `--automation-write-root DIR`
@@ -319,11 +319,11 @@ is refused — so a run given only a read root cannot write at all. Without eith
 reads and writes as the user who started it.
 
 ```sh
-# Renders in/doc.figcraft to out/ok.png and can touch nothing else.
-lantern-fig-cli render in/doc.figcraft -o out/ok.png \
+# Renders in/doc.lfig to out/ok.png and can touch nothing else.
+lantern-fig-cli render in/doc.lfig -o out/ok.png \
   --automation-read-root in --automation-write-root out
 
-lantern-fig-cli render in/doc.figcraft -o ./escaped.png \
+lantern-fig-cli render in/doc.lfig -o ./escaped.png \
   --automation-read-root in --automation-write-root out
 # error: automation path rejected: . is outside the folders that may be written: …/out
 ```
@@ -372,7 +372,7 @@ size and SHA-256. The server's key comes from the address, from `--key` or, bett
 lists); it is never printed. The bundle is checked before it is sent and again by the server. See
 [plugins.md](plugins.md#plugin-directories).
 
-### `connect publish <file.figcraft> [--mappings FILE] [--dry-run]`
+### `connect publish <file.lfig> [--mappings FILE] [--dry-run]`
 
 Publishes a code repository's component mappings to a design file: each link in the mappings file
 (default `figcraft.connect.json` in the current folder, the file Developer Mode's **Export code
@@ -384,7 +384,7 @@ is linked, nothing is saved and the exit code is 1. `--dry-run` reports what wou
 without saving. Run it from the repository, for example in CI after the mappings change:
 
 ```sh
-lantern-fig-cli connect publish ../design/ui.figcraft --mappings figcraft.connect.json
+lantern-fig-cli connect publish ../design/ui.lfig --mappings figcraft.connect.json
 ```
 
 It takes the automation roots like the other file subcommands. See
