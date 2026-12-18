@@ -303,7 +303,10 @@ impl Recovery {
                 }
                 let _ = match online {
                     // The note holds the secret the client resumes with: owner-only, as the copy.
-                    Some(text) => write_private(&note, text.as_bytes()),
+                    Some(text) => lantern_fig_format::write_file_atomic_private(&note, text.as_bytes()).or_else(|e| {
+                        let _ = std::fs::remove_file(&note);
+                        Err(e)
+                    }),
                     None => std::fs::remove_file(&note),
                 };
                 if cancel_bg.load(Ordering::Acquire) {
@@ -413,24 +416,6 @@ fn rejoin_online(file: &Path, s: &mut Session) -> Option<u64> {
     let params =
         json!({"path": file.to_string_lossy(), "server": server, "file": id, "session": session, "client": client, "seq": seq, "secret": secret});
     s.execute("collab.recoverFile", &params).ok()?.get("session")?.as_u64()
-}
-
-/// Write `bytes` to `path`, created (or cut back) readable by its owner only on Unix.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true).mode(0o600);
-        let mut f = opts.open(path)?;
-        // `mode` applies to a new file only: one that was there keeps its mode unless set.
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        std::io::Write::write_all(&mut f, bytes)
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, bytes)
-    }
 }
 
 /// [`recover_all`], for a start that keeps nothing waiting: how many documents came back as

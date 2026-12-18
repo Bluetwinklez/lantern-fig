@@ -1,4 +1,6 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
+use std::path::Path;
+
 use super::load::{ext, file_stem, write};
 use super::open::remember;
 use super::*;
@@ -486,12 +488,13 @@ fn check_destination(s: &Session, i: usize, path: &str, overwrite: bool) -> Resu
 /// The file a native save writes for `path`: a bare name gets `.lfig`, a native extension is kept,
 /// and any other extension is refused (a save never writes native data over a PNG, a text file, ...).
 fn native_target(path: &str) -> Result<String> {
-    if Path::new(path).file_name().is_none() {
+    let target = Path::new(path);
+    if target.file_name().is_none() {
         return Err(EngineError::Other("a native save needs a file name".into()));
     }
     let e = ext(path);
     if e.is_empty() {
-        return Ok(format!("{}.{}", path.trim_end_matches('.'), lantern_fig_format::EXTENSION));
+        return Ok(target.with_extension(lantern_fig_format::EXTENSION).to_string_lossy().into_owned());
     }
     if lantern_fig_format::is_native_extension(&e) {
         return Ok(path.to_owned());

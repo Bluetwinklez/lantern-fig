@@ -162,8 +162,7 @@ impl Carried {
         true
     }
 
-    /// Keep branch `entry` with every member under `branches/<id>/`; false when its snapshots
-    /// aren't in the archive.
+    /// Keep branch `entry` with every member under `branches/<id>/`.
     pub(crate) fn keep_branch<R: Read + Seek>(&mut self, raw: &mut ZipArchive<R>, entry: NativeBranchEntry) -> bool {
         let prefix = format!("branches/{}/", entry.id);
         let members: Vec<String> = raw.file_names().filter_map(Result::ok).filter(|n| n.starts_with(&prefix)).map(|n| n.into_owned()).collect();
@@ -173,12 +172,15 @@ impl Carried {
         let mut images: BTreeSet<String> = entry.base_images.iter().chain(&entry.head_images).cloned().collect();
         // Images of the branch's own versions, as its version index lists them.
         let index = format!("{prefix}versions/index.json");
-        if let Ok(mut f) = raw.by_name(&index) {
+        if members.contains(&index) {
+            let Ok(mut f) = raw.by_name(&index) else { return false };
             let mut bytes = Vec::new();
             let read = (&mut f).take(crate::MAX_VERSION_INDEX.saturating_add(1)).read_to_end(&mut bytes);
-            if let Ok(listed) = read.map_err(io_err).and_then(|_| lantern_lantern_fig_format::read_version_index(&bytes).map_err(io_err)) {
-                images.extend(listed.versions.into_iter().flat_map(|v| v.images));
+            if read.is_err() || bytes.len() as u64 > crate::MAX_VERSION_INDEX {
+                return false;
             }
+            let Ok(listed) = lantern_lantern_fig_format::read_version_index(&bytes) else { return false };
+            images.extend(listed.versions.into_iter().flat_map(|v| v.images));
         }
         for name in &members {
             if !self.keep_member(raw, name) {

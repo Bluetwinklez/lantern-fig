@@ -1,5 +1,5 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-//! Save As can write an experimental `.fig` copy without replacing native save state.
+//! Native saves and experimental `.fig` copies preserve each other's file state.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -201,7 +201,7 @@ fn read_fig(path: &std::path::Path, result: &Value) -> lantern_fig_doc::Document
 }
 
 #[test]
-fn fig_save_as_keeps_native_path_dirty_state_and_history() {
+fn fig_export_keeps_native_path_dirty_state_and_history() {
     let mut files = SaveFiles::new();
     let native = files.path("design.figcraft");
     let copy = files.path("copy.fig");
@@ -219,7 +219,7 @@ fn fig_save_as_keeps_native_path_dirty_state_and_history() {
     assert!(before.is_dirty());
     assert!(!before.history.redo.is_empty());
 
-    let result = s.execute("file.saveAs", &json!({"path": copy.to_string_lossy()})).unwrap();
+    let result = s.execute("file.export", &json!({"path": copy.to_string_lossy()})).unwrap();
     let imported = read_fig(&copy, &result);
     assert!(imported.nodes().any(|n| n.name == "New rectangle"));
     assert!(!imported.nodes().any(|n| n.name == "Undone rectangle"));
@@ -244,7 +244,7 @@ fn unsaved_fig_copy_remains_unsaved() {
     rect(&mut s, "Unsaved rectangle");
     let before = s.ds().unwrap().clone();
     let recent = s.prefs.recent_files.clone();
-    let result = s.execute("file.saveAs", &json!({"path": copy.to_string_lossy()})).unwrap();
+    let result = s.execute("file.export", &json!({"path": copy.to_string_lossy()})).unwrap();
     assert!(read_fig(&copy, &result).nodes().any(|n| n.name == "Unsaved rectangle"));
     assert_save_state_unchanged(&s, &before, &recent);
     assert!(matches!(s.execute("file.save", &json!({})), Err(EngineError::Disabled(..))));
@@ -258,7 +258,7 @@ fn empty_document_fig_copy_keeps_clean_state() {
     let mut s = Session::new();
     let before = s.ds().unwrap().clone();
     assert!(!before.is_dirty());
-    let result = s.execute("file.saveAs", &json!({"path": copy.to_string_lossy()})).unwrap();
+    let result = s.execute("file.export", &json!({"path": copy.to_string_lossy()})).unwrap();
     let imported = read_fig(&copy, &result);
     assert_eq!(imported.pages.len(), 1);
     assert_eq!(imported.node_count(), 1);
@@ -266,14 +266,18 @@ fn empty_document_fig_copy_keeps_clean_state() {
 }
 
 #[test]
-fn fig_save_commands_accept_uppercase_extension() {
+fn fig_export_accepts_uppercase_extension() {
     let mut files = SaveFiles::new();
     for (index, command) in ["file.save", "file.saveAs"].into_iter().enumerate() {
         let copy = files.path(&format!("copy-{index}.FIG"));
         let mut s = Session::new();
         rect(&mut s, command);
         let before = s.ds().unwrap().clone();
-        let result = s.execute(command, &json!({"path": copy.to_string_lossy()})).unwrap();
+        let params = json!({"path": copy.to_string_lossy()});
+        assert!(s.execute(command, &params).is_err());
+        assert!(!copy.exists());
+        assert_save_state_unchanged(&s, &before, &[]);
+        let result = s.execute("file.export", &params).unwrap();
         assert!(read_fig(&copy, &result).nodes().any(|n| n.name == command));
         assert_save_state_unchanged(&s, &before, &[]);
     }
@@ -297,7 +301,7 @@ fn fig_copy_from_branch_exports_active_document_without_saving_main() {
     let main = s.docs[0].clone();
     let recent = s.prefs.recent_files.clone();
 
-    let result = s.execute("file.saveAs", &json!({"path": copy.to_string_lossy()})).unwrap();
+    let result = s.execute("file.export", &json!({"path": copy.to_string_lossy()})).unwrap();
     assert!(read_fig(&copy, &result).nodes().any(|n| n.name == "Branch rectangle"));
     assert_save_state_unchanged(&s, &branch, &recent);
     assert_eq!(s.docs[0].path, main.path);
@@ -329,7 +333,9 @@ fn fig_copy_write_failure_keeps_save_state() {
     let before = s.ds().unwrap().clone();
     for command in ["file.save", "file.saveAs"] {
         for path in [&blocked, &missing] {
-            assert!(s.execute(command, &json!({"path": path.to_string_lossy()})).is_err());
+            let params = json!({"path": path.to_string_lossy()});
+            assert!(s.execute(command, &params).is_err());
+            assert!(s.execute("file.export", &params).is_err());
             assert_save_state_unchanged(&s, &before, &[]);
             assert!(!PathBuf::from(format!("{}.tmp-lantern-fig", path.display())).exists());
         }
@@ -353,6 +359,26 @@ fn save_as_without_extension_stays_native() {
 }
 
 #[test]
+fn save_requires_a_native_destination_and_explicit_foreign_overwrite() {
+    let mut files = SaveFiles::new();
+    let mut s = Session::new();
+    rect(&mut s, "Local edit");
+    let before = s.ds().unwrap().clone();
+    for command in ["file.save", "file.saveAs"] {
+        for name in ["victim.png", "victim.txt", "foreign.lfig"] {
+            let path = files.path(name);
+            std::fs::write(&path, b"original contents").unwrap();
+            assert!(s.execute(command, &json!({"path": path, "overwrite": false})).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"original contents");
+            assert_save_state_unchanged(&s, &before, &[]);
+        }
+    }
+    let path = files.dir.join("foreign.lfig");
+    s.execute("file.saveAs", &json!({"path": path, "overwrite": true})).unwrap();
+    assert!(lantern_fig_format::load_file_with_versions(&path).is_ok());
+}
+
+#[test]
 fn fig_copy_of_version_preview_keeps_visible_version_and_save_state() {
     let mut files = SaveFiles::new();
     for (index, command) in ["file.save", "file.saveAs"].into_iter().enumerate() {
@@ -370,7 +396,11 @@ fn fig_copy_of_version_preview_keeps_visible_version_and_save_state() {
         assert!(before.preview.is_some());
         assert!(before.is_dirty());
 
-        let result = s.execute(command, &json!({"path": copy.to_string_lossy()})).unwrap();
+        let params = json!({"path": copy.to_string_lossy()});
+        assert!(s.execute(command, &params).is_err());
+        assert!(!copy.exists());
+        assert_save_state_unchanged(&s, &before, &recent);
+        let result = s.execute("file.export", &params).unwrap();
         let imported = read_fig(&copy, &result);
         assert!(imported.nodes().any(|n| n.name == "A"));
         assert!(!imported.nodes().any(|n| n.name == "B"), "the copy must export the version shown");

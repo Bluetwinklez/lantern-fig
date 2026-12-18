@@ -536,7 +536,7 @@ fn recover_file(s: &mut Session, p: &Value) -> Result<Value> {
     let loaded = crate::cmd::file::recovered(&path)?;
     // Open locally instead if reconciling could drop image data or detach carried history from its source.
     if loaded.images_omitted > 0 || !loaded.carried.is_empty() {
-        return Err(EngineError::Other(loaded.issues.join("\n")));
+        return Err(EngineError::Other(format!("the recovery copy has unloaded content; open it locally\n{}", loaded.issues.join("\n"))));
     }
     let copy = Box::new(crate::cmd::file::recovered_document(loaded, Some(&path)));
     // The whole document is asked for (no change is "after" this number): the app has no state

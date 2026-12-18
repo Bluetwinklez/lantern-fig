@@ -698,12 +698,28 @@ fn load_archive<R: std::io::Read + std::io::Seek>(
     let mut budget = MAX_VERSION_BYTES;
     let versions = read_versions(z, raw.as_deref_mut(), "versions", &images, &mut issues, &mut budget, &mut unpacked, &mut carried, None);
     let branches = read_branches(z, raw, &images, &mut issues, &mut unpacked, &mut carried);
+    check_carried_images(&mut carried, &unread, &mut issues);
     carried.bind_images(&images);
     // Images only the version history or branches use stay with them.
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
     Ok(Loaded { doc, issues, versions, branches, images_past_budget, images_omitted, carried })
+}
+
+/// A skipped archive member can depend on image data that was also skipped.
+fn check_carried_images(carried: &mut Carried, unread: &[(String, FormatError)], issues: &mut Vec<String>) {
+    let unread: BTreeSet<&str> = unread.iter().map(|(hash, _)| hash.as_str()).filter(|hash| ImageData::is_valid_key(hash)).collect();
+    let needed = if carried.has_unloaded_library() {
+        unread.first().copied()
+    } else {
+        carried.history_images().find(|hash| unread.contains(hash.as_str())).map(String::as_str)
+    };
+    if let Some(hash) = needed {
+        let member = format!("images/{hash}");
+        carried.block_save(&member);
+        issues.push(format!("{member} may be needed by unloaded archive content; saving is disabled"));
+    }
 }
 
 /// The published library into `doc.published`; one that can't be read is reported and carried.
@@ -1119,6 +1135,9 @@ fn write_file_atomic_with_sync(
     for _ in 0..3 {
         let mut name = path.as_os_str().to_os_string();
         name.push(format!(".tmp-lantern-fig-{}-{}", std::process::id(), STAGING.fetch_add(1, Relaxed)));
+        if private {
+            name.push(".tmp");
+        }
         let tmp = std::path::PathBuf::from(name);
         match options.open(&tmp) {
             Ok(mut file) => {
@@ -1435,6 +1454,7 @@ fn load_archive_lazy(
         }
     }
 
+    check_carried_images(&mut carried, &unread, &mut issues);
     carried.bind_images(&images);
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();

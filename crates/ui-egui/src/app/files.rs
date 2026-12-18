@@ -42,6 +42,12 @@ impl FigApp {
     }
 
     pub(crate) fn save_to_picked_path(&mut self, path: String) {
+        if Path::new(&path).extension().and_then(OsStr::to_str).is_some_and(|ext| ext.eq_ignore_ascii_case("fig")) {
+            if let Some(r) = self.run("file.export", json!({"path": path, "format": "fig"})) {
+                dialogs::file_saved(self, &r);
+            }
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if crate::control_async::spawn_ui_save(self, Some(&path)) {
             return;

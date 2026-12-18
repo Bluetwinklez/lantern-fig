@@ -26,6 +26,7 @@ mod gradient_tests;
 
 pub use backend::{Attached, Backend, decode_data, page_children};
 pub use headless::Headless;
+pub use lantern_fig_engine::cmd::param_names as command_param_names;
 pub use prompts::{PROMPTS, PromptArg, PromptDef};
 pub use resources::{COMMAND_TEMPLATE, COMMANDS_URI, DOC_URI, NODE_TEMPLATE};
 pub use server::{INSTRUCTIONS, PROTOCOL_VERSION, SUPPORTED_VERSIONS, Server};

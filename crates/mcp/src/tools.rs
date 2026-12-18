@@ -419,10 +419,10 @@ fn tools() -> Vec<Value> {
         tool(
             "save_file",
             "Save file",
-            "Save the active document as a .lfig file. `path` is required the first time (an untitled document has no path); later saves reuse it. A `path` ending in .fig writes an experimental .fig export copy instead and leaves the document's own path and unsaved changes alone.",
+            "Save the active document as .lfig or .figcraft. `path` is required the first time; later saves reuse it. Use export for .fig copies.",
             obj(
                 json!({
-                    "path": string("Output .lfig path (a bare name gets .lfig; other extensions are refused), or a .fig path for an experimental export copy"),
+                    "path": string("Output .lfig or .figcraft path (a bare name gets .lfig)"),
                     "overwrite": boolean("Replace an existing file that isn't this document's own file (without it that save is refused)"),
                 }),
                 &[],

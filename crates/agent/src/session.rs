@@ -689,7 +689,7 @@ fn command_reason(cmd: &str, params: Option<&Value>, depth: usize) -> Option<Str
     }
     if ["path", "dir", "folder"].into_iter().any(|key| {
         params.is_some_and(|p| p.get(key).is_some())
-            || lantern_fig_engine::cmd::param_names(cmd).is_some_and(|names| names.contains(&key))
+            || lantern_fig_mcp::command_param_names(cmd).is_some_and(|names| names.contains(&key))
     }) {
         return Some("reads or writes a file".into());
     }
