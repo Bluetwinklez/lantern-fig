@@ -522,7 +522,7 @@ fn main() -> eframe::Result {
         // The Launcher keeps the Nightly on the version it installed.
         fig.disable_updates();
     } else {
-        fig.set_startup_update_check(true);
+        fig.set_startup_update_check(startup_update_check(&fig.session.prefs));
     }
     let own_roots = roots.is_some();
     let files = file_watch::Watch::start(wake(&ctx_slot), roots.clone());
@@ -698,6 +698,12 @@ fn main() -> eframe::Result {
     // Start again on other graphics, or say why instead of quitting silently: release builds on
     // Windows have no console. A handoff start does not reach the window here.
     graphics.finish(result, frames, port.is_some())
+}
+
+/// Whether the app asks for a newer release by itself at start: only when the preference is on
+/// (off by default; Help ▸ Check for Updates still checks on request).
+fn startup_update_check(prefs: &lantern_fig_engine::Prefs) -> bool {
+    prefs.auto_update_check
 }
 
 /// Whether the files open when the app last quit open again: not on a first run (no settings kept
@@ -899,10 +905,12 @@ mod title_bar_tests {
 
 #[cfg(test)]
 mod start_tests {
-    use super::{opens_new_file, reopens_files};
+    use super::{opens_new_file, reopens_files, startup_update_check};
 
     #[test]
     fn the_last_files_reopen_unless_the_home_preference_asks_or_on_a_first_run() {
+        assert!(!startup_update_check(&Default::default()), "a fresh state does not start the check");
+        assert!(startup_update_check(&lantern_fig_engine::Prefs { auto_update_check: true, ..Default::default() }));
         assert!(reopens_files(false, false), "by default");
         assert!(!reopens_files(false, true), "Home when the preference asks");
         assert!(!reopens_files(true, false), "a first run has nothing to reopen");

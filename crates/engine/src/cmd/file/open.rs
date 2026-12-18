@@ -181,6 +181,7 @@ fn prepare_open_path(path: String, variables: Option<&Value>, higher: bool) -> R
     let mut doc = DocState::new(loaded.doc, native.then(|| path.clone()))
         .with_versions(loaded.versions)
         .with_branches(loaded.branches)
+        .with_carried(loaded.carried)
         .with_images_left_in_file(&path, images_left_out);
     doc.on_disk = on_disk.filter(|_| native);
     Ok(PreparedOpen { doc, path: Some(path), message, result })
@@ -290,7 +291,10 @@ pub(super) fn refresh(s: &mut Session, p: &Value) -> Result<Value> {
             failures.push((i, None));
             continue;
         }
-        let mut replacement = DocState::new(loaded.doc, Some(path.clone())).with_versions(loaded.versions).with_branches(loaded.branches);
+        let mut replacement = DocState::new(loaded.doc, Some(path.clone()))
+            .with_versions(loaded.versions)
+            .with_branches(loaded.branches)
+            .with_carried(loaded.carried);
         replacement.uid = ds.uid;
         replacement.revision = ds.revision.wrapping_add(1);
         replacement.view = ds.view.clone();
@@ -334,6 +338,7 @@ pub(super) fn revert(s: &mut Session) -> Result<()> {
         *slot = DocState::new(loaded.doc, Some(path.clone()))
             .with_versions(loaded.versions)
             .with_branches(loaded.branches)
+            .with_carried(loaded.carried)
             .with_images_left_in_file(&path, loaded.images_past_budget);
         slot.on_disk = on_disk;
     }
@@ -351,7 +356,7 @@ fn prepare_open_data(data: &str, p: &Value, variables: Option<&Value>) -> Result
         load_with(&bytes, &name, variables, &lantern_fig_format::rest::no_images, boolean(p, "higherFigLimits").unwrap_or(false))?;
     let warnings = rest || matches!(ext(&name).as_str(), "svg" | "penpot");
     let result = open_result(&loaded, warnings, retryable);
-    let doc = DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches);
+    let doc = DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).with_carried(loaded.carried);
     Ok(PreparedOpen { doc, path: None, message: None, result })
 }
 

@@ -26,7 +26,7 @@ fn file_with_a_gone_library(tag: &str) -> (Ui, NodeId, std::path::PathBuf) {
     let r = NodeId(s.execute("shape.rectangle", &json!({"width": 40, "height": 40})).unwrap()["id"].as_u64().unwrap());
     s.execute("library.add", &json!({"path": path})).unwrap();
     // The library's file is saved over without its library, and read again.
-    Session::new().execute("file.saveAs", &json!({"path": path})).unwrap();
+    Session::new().execute("file.saveAs", &json!({"path": path, "overwrite": true})).unwrap();
     let _ = s.execute("library.list", &json!({}));
     s.execute("select.set", &json!({"ids": [r]})).unwrap();
     let mut u = Ui::new(s);

@@ -12,7 +12,7 @@ pub(crate) fn recovered(path: &str) -> Result<DocState> {
 /// copies in the page's storage, not in files).
 pub(crate) fn recovered_from(bytes: &[u8]) -> Result<DocState> {
     let loaded = lantern_fig_format::load_bytes_with_versions(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
-    Ok(DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).unsaved())
+    Ok(DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).with_carried(loaded.carried).unsaved())
 }
 
 /// The largest file opened or imported as a document. A `.figcraft` file keeps its images as

@@ -105,6 +105,8 @@ pub fn render_page(doc: &Document, page: NodeId, scale: f64) -> CliResult<lanter
         width: (b.width() * scale).ceil().max(1.0) as u32,
         height: (b.height() * scale).ceil().max(1.0) as u32,
     };
+    // Before any pixel buffer exists: a failed allocation aborts the process.
+    lantern_fig_render::check_pixels(f64::from(view.width), f64::from(view.height)).map_err(CliError::Failed)?;
     lantern_fig_render::render_view(doc, page, &view, &Default::default()).ok_or_else(|| CliError::Failed("render failed".into()))
 }
 
@@ -147,13 +149,43 @@ fn notes(out: &str, warnings: Vec<String>, strict: bool, io: &mut Io) -> CliResu
 /// Write `doc` to `out`, choosing the format by extension. `strict`: fail, writing nothing, when
 /// the format would leave something out.
 pub fn write_doc(doc: &Document, page: NodeId, out: &str, strict: bool, io: &mut Io) -> CliResult<()> {
+    write_doc_with_history(doc, page, out, strict, (&[], &[]), io)
+}
+
+/// [`write_doc`] for a document with a version history and branches: a native file keeps them; a
+/// format without a history leaves them out, which `strict` counts as a loss.
+pub fn write_doc_with_history(
+    doc: &Document,
+    page: NodeId,
+    out: &str,
+    strict: bool,
+    (versions, branches): (&[lantern_fig_format::Version], &[lantern_fig_format::Branch]),
+    io: &mut Io,
+) -> CliResult<()> {
+    write_doc_carrying(doc, page, out, strict, (versions, branches, &lantern_fig_format::Carried::default()), io)
+}
+
+/// [`write_doc_with_history`] also writing back, unchanged, what the input file held that wasn't
+/// loaded (`carried`: versions, branches or a library past what is read from one file), which a
+/// format without a history leaves out too.
+pub fn write_doc_carrying(
+    doc: &Document,
+    page: NodeId,
+    out: &str,
+    strict: bool,
+    (versions, branches, carried): (&[lantern_fig_format::Version], &[lantern_fig_format::Branch], &lantern_fig_format::Carried),
+    io: &mut Io,
+) -> CliResult<()> {
+    let (all_versions, all_branches) = (versions.len() + carried.version_count(), branches.len() + carried.branch_count());
+    let history_lost = (all_versions > 0 || all_branches > 0 || !carried.is_empty())
+        .then(|| format!("the version history ({all_versions} versions, {all_branches} branches) was left out"));
     let e = ext(out);
     if lantern_fig_format::is_native_extension(&e) {
         if let Some(dir) = Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
             lantern_fig_engine::file_access::create_dir_all(dir).map_err(|e| CliError::Failed(e.to_string()))?;
         }
         let thumb = lantern_fig_engine::cmd::file::thumbnail(doc);
-        lantern_fig_engine::file_access::save_native_file(out, doc, thumb.as_deref(), &[], &[], &[], || Ok(()))
+        lantern_fig_engine::file_access::save_native_file_carrying(out, doc, thumb.as_deref(), (versions, branches, carried), &[], || Ok(()))
             .map_err(|e| CliError::Failed(e.to_string()))?;
         return Ok(());
     }
@@ -167,23 +199,25 @@ pub fn write_doc(doc: &Document, page: NodeId, out: &str, strict: bool, io: &mut
             .into_bytes(),
         "png" | "jpg" | "jpeg" | "webp" => encode(doc, &render_page(doc, page, 1.0)?, &e)?,
         "pdf" => page_pdf(doc, page, &PrintSettings::default())?,
-        "fig" => fig_bytes(doc, out, strict, io)?,
-        "penpot" => penpot_bytes(doc, out, strict, io)?,
+        "fig" => fig_bytes(doc, out, strict, history_lost, io)?,
+        "penpot" => penpot_bytes(doc, out, strict, history_lost, io)?,
         other => return Err(CliError::Usage(format!("unknown output format `.{other}` (lantern-fig, json, svg, png, jpg, webp, pdf, fig, penpot)"))),
     };
     write(out, &bytes)
 }
 
 /// `doc` as a `.fig` file (experimental) for `out`, with [`notes`] on what was left out.
-fn fig_bytes(doc: &Document, out: &str, strict: bool, io: &mut Io) -> CliResult<Vec<u8>> {
-    let (bytes, warnings) = lantern_fig_engine::cmd::file::fig_bytes(doc).map_err(|e| CliError::Failed(e.to_string()))?;
+fn fig_bytes(doc: &Document, out: &str, strict: bool, history_lost: Option<String>, io: &mut Io) -> CliResult<Vec<u8>> {
+    let (bytes, mut warnings) = lantern_fig_engine::cmd::file::fig_bytes(doc).map_err(|e| CliError::Failed(e.to_string()))?;
+    warnings.extend(history_lost);
     notes(out, warnings, strict, io)?;
     Ok(bytes)
 }
 
 /// `doc` as a Penpot archive for `out`, with [`notes`] on what was left out.
-fn penpot_bytes(doc: &Document, out: &str, strict: bool, io: &mut Io) -> CliResult<Vec<u8>> {
-    let (bytes, warnings) = lantern_fig_engine::cmd::file::penpot_bytes(doc).map_err(|e| CliError::Failed(e.to_string()))?;
+fn penpot_bytes(doc: &Document, out: &str, strict: bool, history_lost: Option<String>, io: &mut Io) -> CliResult<Vec<u8>> {
+    let (bytes, mut warnings) = lantern_fig_engine::cmd::file::penpot_bytes(doc).map_err(|e| CliError::Failed(e.to_string()))?;
+    warnings.extend(history_lost);
     notes(out, warnings, strict, io)?;
     Ok(bytes)
 }
@@ -320,12 +354,12 @@ pub fn export(file: &str, out: &str, t: &Target, io: &mut Io) -> CliResult<i32> 
     let doc = load(file, io)?;
     // `.fig`: the whole file.
     if t.format.as_deref().map_or(ext(out) == "fig", |f| f.eq_ignore_ascii_case("fig")) {
-        write(out, &fig_bytes(&doc, out, t.strict, io)?)?;
+        write(out, &fig_bytes(&doc, out, t.strict, None, io)?)?;
         outln!(io, "{out}");
         return Ok(0);
     }
     if t.format.as_deref().map_or(ext(out) == "penpot", |f| f.eq_ignore_ascii_case("penpot")) {
-        write(out, &penpot_bytes(&doc, out, t.strict, io)?)?;
+        write(out, &penpot_bytes(&doc, out, t.strict, None, io)?)?;
         outln!(io, "{out}");
         return Ok(0);
     }
@@ -450,13 +484,13 @@ pub fn convert(input: &str, out: &str, strict: bool, io: &mut Io) -> CliResult<i
             errln!(io, "note: {note}");
         }
     }
-    let doc = loaded.doc;
+    let doc = &loaded.doc;
     let page = doc
         .current_page
         .filter(|p| doc.pages.contains(p))
         .or_else(|| doc.first_page())
         .ok_or_else(|| CliError::Failed("the document has no pages".into()))?;
-    write_doc(&doc, page, out, strict, io)?;
+    write_doc_carrying(doc, page, out, strict, (loaded.versions.as_slice(), loaded.branches.as_slice(), &loaded.carried), io)?;
     outln!(io, "{out}");
     Ok(0)
 }
@@ -683,6 +717,15 @@ mod tests {
     }
 
     #[test]
+    fn render_past_the_pixel_cap_says_the_export_is_too_large() {
+        let mut doc = Document::new("big");
+        let page = doc.first_page().unwrap();
+        doc.create(page, lantern_fig_doc::NodeKind::Frame, "Frame", 0.0, 0.0, 400.0, 300.0).unwrap();
+        let err = render_page(&doc, page, 64.0).unwrap_err();
+        assert!(matches!(&err, CliError::Failed(m) if m.starts_with("export too large (")), "{err:?}");
+    }
+
+    #[test]
     fn export_depth_errors_preserve_conversion_destinations() {
         let mut doc = Document::new("export depth");
         let page = doc.first_page().unwrap();
@@ -706,6 +749,49 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), b"previous export");
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn doc_with_history() -> (Document, Vec<lantern_fig_format::Version>) {
+        let mut doc = Document::new("history");
+        let page = doc.first_page().unwrap();
+        doc.create(page, NodeKind::Frame, "Frame", 0.0, 0.0, 40.0, 30.0).unwrap();
+        let version = lantern_fig_format::Version::new("v1", "First", "", 1, std::sync::Arc::new(doc.clone()));
+        (doc, vec![version])
+    }
+
+    /// `convert` keeps the versions of a native file, to another path and over itself, and `.figcraft` to `.lfig`.
+    #[test]
+    fn convert_keeps_the_version_history() {
+        let dir = temp_dir("convert-history");
+        let (doc, versions) = doc_with_history();
+        let page = doc.first_page().unwrap();
+        for (from, to) in [("a.lfig", "b.lfig"), ("old.figcraft", "new.lfig")] {
+            let (from, to) = (dir.join(from), dir.join(to));
+            write_doc_with_history(&doc, page, from.to_str().unwrap(), false, (&versions, &[]), io!()).unwrap();
+            convert(from.to_str().unwrap(), to.to_str().unwrap(), true, io!()).unwrap();
+            let (loaded, _) = lantern_fig_engine::cmd::file::load_path(to.to_str().unwrap(), None).unwrap();
+            assert_eq!(loaded.versions.len(), 1, "{to:?}");
+            assert_eq!(loaded.versions[0].id, "v1");
+        }
+        let same = dir.join("a.lfig");
+        let same = same.to_str().unwrap();
+        convert(same, same, false, io!()).unwrap();
+        let (loaded, _) = lantern_fig_engine::cmd::file::load_path(same, None).unwrap();
+        assert_eq!(loaded.versions.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `--strict` counts a history a format can't hold as a loss, and writes nothing.
+    #[test]
+    fn strict_counts_the_history_a_format_leaves_out() {
+        let dir = temp_dir("strict-history");
+        let (doc, versions) = doc_with_history();
+        let page = doc.first_page().unwrap();
+        let out = dir.join("out.penpot");
+        let err = write_doc_with_history(&doc, page, out.to_str().unwrap(), true, (&versions, &[]), io!()).unwrap_err();
+        assert!(matches!(&err, CliError::Failed(m) if m.contains("version history")), "{err:?}");
+        assert!(!out.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

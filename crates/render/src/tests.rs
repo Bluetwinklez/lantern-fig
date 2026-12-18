@@ -699,3 +699,18 @@ fn export_display_p3_roundtrips_icc_through_decode() {
         assert!(px.red() >= 250 && px.green() <= 5 && px.blue() <= 5, "{format:?}: {px:?}");
     }
 }
+
+#[test]
+fn a_render_past_the_pixel_cap_is_refused_before_it_is_allocated() {
+    let (d, p, r) = doc_with_rect(Color::from_hex("FF0000").unwrap());
+    // 16384 x 12288 is 201 MP: refused, with no pixmap made.
+    assert!(render_area(&d, &[r], lantern_fig_geom::Rect::new(0.0, 0.0, 16_384.0, 12_288.0), 1.0).is_none());
+    // 400 x 300 at scale 64 is 25600 x 19200.
+    assert!(render_area(&d, &[r], lantern_fig_geom::Rect::new(0.0, 0.0, 400.0, 300.0), 64.0).is_none());
+    assert!(render_view(&d, p, &view(16_384, 12_288), &Options::default()).is_none());
+    assert!(check_pixels(16_384.0, 12_288.0).is_err_and(|e| e.starts_with("export too large (16384x12288")));
+    assert!(check_pixels(10_000.0, 12_800.0).is_ok());
+    // A normal export is unchanged.
+    let pix = render_area(&d, &[r], lantern_fig_geom::Rect::new(0.0, 0.0, 50.0, 30.0), 2.0).unwrap();
+    assert_eq!((pix.width(), pix.height()), (100, 60));
+}

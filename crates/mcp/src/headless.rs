@@ -349,6 +349,7 @@ impl Backend for Headless {
             width: (bounds.width() * scale).ceil().max(1.0) as u32,
             height: (bounds.height() * scale).ceil().max(1.0) as u32,
         };
+        lantern_fig_render::check_pixels(f64::from(view.width), f64::from(view.height))?;
         let pix = lantern_fig_render::render_view(doc, page, &view, &Default::default()).ok_or("render failed")?;
         lantern_fig_render::encode_png(&pix)
     }

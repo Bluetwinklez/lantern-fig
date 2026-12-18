@@ -22,8 +22,9 @@ pub(super) fn autosave(s: &mut Session, _: &Value) -> Result<Value> {
         return Ok(json!({"saved": false}));
     }
     Ok(match add_version(ds, AUTOSAVE, "", true) {
-        Some(v) => json!({"saved": true, "version": v}),
-        None => json!({"saved": false}),
+        Ok(Some(v)) => json!({"saved": true, "version": v}),
+        Ok(None) => json!({"saved": false}),
+        Err(e) => json!({"saved": false, "reason": e.to_string()}),
     })
 }
 
@@ -33,7 +34,28 @@ const AUTOSAVE: &str = "Autosave";
 /// Add a version of `ds`'s document as it is now (`auto`: a checkpoint) and return it. The oldest
 /// autosave makes room when the autosaves or the history are full; versions the user named are
 /// never dropped, so a history full of them takes nothing (None).
-pub(crate) fn add_version(ds: &mut DocState, name: &str, description: &str, auto: bool) -> Option<Value> {
+///
+/// The history also holds at most [`lantern_fig_format::MAX_VERSION_BYTES`] of snapshots (as
+/// saved, compressed), what a file's history may hold when it opens: older autosaves make room
+/// for the new version, and one that doesn't fit beside the named versions is an error (nothing
+/// changes), so the file never holds a history it won't read back in full.
+pub(crate) fn add_version(ds: &mut DocState, name: &str, description: &str, auto: bool) -> Result<Option<Value>> {
+    add_version_within(ds, name, description, auto, lantern_fig_format::MAX_VERSION_BYTES)
+}
+
+/// [`add_version`] with a history of at most `max` bytes.
+pub(crate) fn add_version_within(ds: &mut DocState, name: &str, description: &str, auto: bool, max: u64) -> Result<Option<Value>> {
+    let mut v = snapshot_version(ds, name, description);
+    v.auto = auto;
+    let size = version_bytes(&v)?;
+    let named = ds.versions.iter().filter(|v| !v.auto).try_fold(0u64, |sum, v| Ok::<_, EngineError>(sum.saturating_add(version_bytes(v)?)))?;
+    if named.saturating_add(size) > max {
+        return Err(EngineError::Other(format!(
+            "the version wasn't added: it takes {} MB, and with the named versions the history would pass the {} MB a file keeps. Delete old versions first.",
+            size.div_ceil(1024 * 1024),
+            max.div_ceil(1024 * 1024)
+        )));
+    }
     let autos = ds.versions.iter().filter(|v| v.auto).count();
     if ((auto && autos >= MAX_AUTOSAVES) || ds.versions.len() >= lantern_fig_format::MAX_VERSIONS)
         && let Some(oldest) = ds.versions.iter().position(|v| v.auto)
@@ -41,21 +63,32 @@ pub(crate) fn add_version(ds: &mut DocState, name: &str, description: &str, auto
         ds.versions_mut().remove(oldest);
     }
     if ds.versions.len() >= lantern_fig_format::MAX_VERSIONS {
-        return None;
+        return Ok(None);
     }
-    let mut v = snapshot_version(ds, name, description);
-    v.auto = auto;
+    // The oldest autosaves make room for the bytes too (it fits beside the named versions).
+    let mut total = ds.versions.iter().try_fold(0u64, |sum, v| Ok::<_, EngineError>(sum.saturating_add(version_bytes(v)?)))?;
+    while total.saturating_add(size) > max {
+        let Some(oldest) = ds.versions.iter().position(|v| v.auto) else { break };
+        let removed = ds.versions_mut().remove(oldest);
+        total = total.saturating_sub(version_bytes(&removed)?);
+    }
     let out = version_json(ds.versions.len(), &v);
     ds.versions_mut().push(v);
     ds.mark_checkpoint();
-    Some(out)
+    Ok(Some(out))
+}
+
+/// The bytes version `v` takes in the file's history ([`Version::stored_bytes`]).
+fn version_bytes(v: &Version) -> Result<u64> {
+    v.stored_bytes().map_err(|e| EngineError::Other(format!("the version couldn't be saved: {e}")))
 }
 
 /// Before the document is replaced (a restore, a merge): keep it in the history as it is, unless
 /// it is what the last version saved or restored holds.
 pub(crate) fn keep_in_history(ds: &mut DocState) {
     if ds.branch_of.is_none() && ds.changed_since_checkpoint() {
-        add_version(ds, AUTOSAVE, "", true);
+        // Best effort, as when the history is full of named versions.
+        let _ = add_version(ds, AUTOSAVE, "", true);
     }
 }
 
@@ -65,7 +98,9 @@ fn snapshot_version(ds: &DocState, name: &str, description: &str) -> Version {
     if snap.current_page != Some(ds.page) {
         Arc::make_mut(&mut snap).current_page = Some(ds.page);
     }
-    Version::new(unique_id(|id| ds.versions.iter().any(|v| v.id == id)), name, description, crate::cmd::comment::now_secs(), snap)
+    // Versions the file holds unloaded keep their ids too.
+    let taken = |id: &str| ds.versions.iter().any(|v| v.id == id) || ds.carried.has_version_id(id);
+    Version::new(unique_id(taken), name, description, crate::cmd::comment::now_secs(), snap)
 }
 
 pub(super) fn version_list(ds: &DocState) -> Value {
@@ -126,7 +161,7 @@ pub(super) fn save_version(s: &mut Session, p: &Value) -> Result<Value> {
         string(p, "name").map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Version {}", ds.versions.len() + 1));
     let description = string(p, "description").unwrap_or_default();
     // The version opens on the page shown when it was saved.
-    add_version(ds, &name, description.trim(), false).ok_or_else(|| {
+    add_version(ds, &name, description.trim(), false)?.ok_or_else(|| {
         EngineError::Disabled(
             "file.saveVersion".into(),
             format!("the version history is full ({} versions): delete old versions first", lantern_fig_format::MAX_VERSIONS),

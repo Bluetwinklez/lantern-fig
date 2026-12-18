@@ -322,7 +322,7 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(start) = start {
         head.reserve_ids(NodeId(start.0 - 1));
     }
-    let id = crate::cmd::file::unique_id(|id| ds.branches.iter().any(|b| b.id == id));
+    let id = crate::cmd::file::unique_id(|id| ds.branches.iter().any(|b| b.id == id) || ds.carried.has_branch_id(id));
     let uid = ds.uid;
     let time = crate::cmd::comment::now_secs();
     let branch =
@@ -334,7 +334,7 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let index = open_tab(s, uid, &id)?;
     if let Some(tab) = s.docs.get_mut(index) {
-        crate::cmd::file::add_version(tab, CREATED, "", false);
+        let _ = crate::cmd::file::add_version(tab, CREATED, "", false);
     }
     Ok(json!({"id": id, "name": name, "index": index}))
 }
@@ -473,7 +473,7 @@ fn combine(s: &mut Session, p: &Value, from: Side) -> Result<Value> {
         crate::cmd::file::keep_in_history(m);
         show(m, doc);
         let name = m.branches.get(bi).map(|b| b.name.clone()).unwrap_or_default();
-        crate::cmd::file::add_version(m, &format!("Merged “{name}”"), "", false);
+        let _ = crate::cmd::file::add_version(m, &format!("Merged “{name}”"), "", false);
         if let Some(b) = m.branches_mut().get_mut(bi) {
             b.state = BranchState::Merged;
         }
@@ -514,12 +514,12 @@ const UPDATED: &str = "Updated from main";
 fn note(s: &mut Session, mi: usize, bi: usize, name: &str) {
     let Some((uid, id)) = s.docs.get(mi).and_then(|m| Some((m.uid, m.branches.get(bi)?.id.clone()))) else { return };
     if let Some(tab) = tab_of(s, uid, &id).and_then(|t| s.docs.get_mut(t)) {
-        crate::cmd::file::add_version(tab, name, "", false);
+        let _ = crate::cmd::file::add_version(tab, name, "", false);
         return;
     }
     let Some(b) = s.docs.get_mut(mi).and_then(|m| m.branches_mut().get_mut(bi)) else { return };
     let mut tab = DocState::new((*b.head).clone(), None).with_versions(std::mem::take(&mut b.versions));
-    crate::cmd::file::add_version(&mut tab, name, "", false);
+    let _ = crate::cmd::file::add_version(&mut tab, name, "", false);
     b.versions = tab.versions;
 }
 

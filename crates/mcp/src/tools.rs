@@ -420,7 +420,13 @@ fn tools() -> Vec<Value> {
             "save_file",
             "Save file",
             "Save the active document as a .lfig file. `path` is required the first time (an untitled document has no path); later saves reuse it. A `path` ending in .fig writes an experimental .fig export copy instead and leaves the document's own path and unsaved changes alone.",
-            obj(json!({"path": string("Output .lfig path, or a .fig path for an experimental export copy")}), &[]),
+            obj(
+                json!({
+                    "path": string("Output .lfig path (a bare name gets .lfig; other extensions are refused), or a .fig path for an experimental export copy"),
+                    "overwrite": boolean("Replace an existing file that isn't this document's own file (without it that save is refused)"),
+                }),
+                &[],
+            ),
             false,
         ),
         tool("undo", "Undo", "Undo the last change (one command, batch or gesture). Returns {undone: bool}.", empty(), false),
@@ -1368,10 +1374,13 @@ fn open_file(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, 
 }
 
 fn save_file(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, String> {
-    let params = match s_arg(a, "path")? {
+    let mut params = match s_arg(a, "path")? {
         Some(p) => json!({"path": p}),
         None => json!({}),
     };
+    if a.get("overwrite").and_then(Value::as_bool) == Some(true) {
+        params["overwrite"] = json!(true);
+    }
     exec(b, "file.save", params).map(|v| ToolResult::json(&v))
 }
 

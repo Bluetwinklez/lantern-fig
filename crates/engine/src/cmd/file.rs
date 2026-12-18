@@ -111,7 +111,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "file.save",
             "Save",
-            "{path?, overwrite? (replace what another app wrote to the file since it was opened or saved: without it that save is refused)} (programmatic saves need a path the first time); a .fig path writes an experimental export copy of the shown document with `warnings`, keeping the native path, unsaved changes and version preview",
+            "{path?, overwrite? (replace what another app wrote to the file since it was opened or saved, or a file that exists and isn't this document's own: without it that save is refused)} (only .lfig/.figcraft files: a bare name gets .lfig, other extensions are refused) (programmatic saves need a path the first time); a .fig path writes an experimental export copy of the shown document with `warnings`, keeping the native path, unsaved changes and version preview",
             false,
             save
         ),
@@ -441,7 +441,10 @@ pub fn export_file(doc: &Document, ids: &[NodeId], setting: &ExportSetting, scal
             let mut pix = lantern_fig_render::render_area_over(doc, &drawn, &page, area, scale).ok_or_else(|| {
                 let (w, h) = lantern_fig_render::area_pixels(area, scale);
                 let max = lantern_fig_render::MAX_AREA_SIDE;
-                EngineError::Other(if w > f64::from(max) || h > f64::from(max) {
+                let too_large = lantern_fig_render::check_pixels(w, h).err();
+                EngineError::Other(if w <= f64::from(max) && h <= f64::from(max) && let Some(e) = too_large {
+                    format!("{e}. Use a smaller scale, or export as PDF or SVG")
+                } else if w > f64::from(max) || h > f64::from(max) {
                     format!(
                         "{} export is limited to {max} px per side; this one is {w} x {h} px. Use a smaller scale, or export as PDF or SVG",
                         setting.format.label()
@@ -527,7 +530,12 @@ mod rest_import_tests;
 mod background_save_tests;
 
 #[cfg(test)]
+mod carried_save_tests;
+
+#[cfg(test)]
 mod staging_write_tests;
+#[cfg(test)]
+mod save_target_tests;
 
 #[cfg(test)]
 mod thumbnail_tests;

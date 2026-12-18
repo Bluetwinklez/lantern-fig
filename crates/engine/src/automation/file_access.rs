@@ -665,6 +665,22 @@ pub fn save_native_file<Held>(
     extra_stores: &[Arc<dyn lantern_fig_doc::ImageLoader>],
     before_replace: impl FnOnce() -> Result<Held>,
 ) -> Result<u64> {
+    let carried = lantern_fig_format::Carried::default();
+    save_native_file_carrying(path, doc, thumbnail_png, (versions, branches, &carried), extra_stores, before_replace)
+}
+
+/// [`save_native_file`] also writing back, unchanged, what the file held that wasn't loaded
+/// ([`lantern_fig_format::Loaded::carried`]); the save fails, leaving `path` alone, when that
+/// can't be copied.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_native_file_carrying<Held>(
+    path: impl AsRef<Path>,
+    doc: &lantern_fig_doc::Document,
+    thumbnail_png: Option<&[u8]>,
+    (versions, branches, carried): (&[lantern_fig_format::Version], &[lantern_fig_format::Branch], &lantern_fig_format::Carried),
+    extra_stores: &[Arc<dyn lantern_fig_doc::ImageLoader>],
+    before_replace: impl FnOnce() -> Result<Held>,
+) -> Result<u64> {
     let path = path.as_ref();
     let dest = allow(path, Access::Write)?;
     let mut refused = None;
@@ -675,7 +691,7 @@ pub fn save_native_file<Held>(
             format_error
         })
     };
-    let written = lantern_fig_format::save_file_with_history(doc, &dest, thumbnail_png, versions, branches, extra_stores, check);
+    let written = lantern_fig_format::save_file_carrying(doc, &dest, thumbnail_png, versions, branches, carried, extra_stores, check);
     // The refusal keeps its own error, not the format crate's wording of it.
     refused.map_or_else(|| written.map_err(|e| EngineError::Other(e.to_string())), Err)
 }

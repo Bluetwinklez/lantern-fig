@@ -89,6 +89,9 @@ pub struct DocState {
     pub versions: Vec<lantern_fig_format::Version>,
     /// The file's branches (saved in the `.figcraft` file; not undoable).
     pub branches: Vec<lantern_fig_format::Branch>,
+    /// Versions, branches and a published library the file holds that weren't loaded (past a
+    /// budget, or unreadable): every save of the file writes them back unchanged.
+    pub(crate) carried: lantern_fig_format::Carried,
     /// This tab shows a branch: the `uid` of its main file's tab and the branch id. Its edits go
     /// into the main file's branch (and are saved with the main file).
     pub branch_of: Option<(u64, String)>,
@@ -182,6 +185,7 @@ impl DocState {
             uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             versions: Vec::new(),
             branches: Vec::new(),
+            carried: lantern_fig_format::Carried::default(),
             branch_of: None,
             versions_changed: false,
             preview: None,
@@ -308,6 +312,13 @@ impl DocState {
     /// With the branches read from its file.
     pub fn with_branches(mut self, branches: Vec<lantern_fig_format::Branch>) -> Self {
         self.branches = branches;
+        self
+    }
+
+    /// With what its file holds that wasn't loaded ([`lantern_fig_format::Loaded::carried`]), so
+    /// saving the file keeps it.
+    pub fn with_carried(mut self, carried: lantern_fig_format::Carried) -> Self {
+        self.carried = carried;
         self
     }
 
