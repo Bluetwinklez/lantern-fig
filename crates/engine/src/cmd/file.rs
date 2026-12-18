@@ -40,7 +40,7 @@ use load::font_report;
 pub use load::{MAX_DOCUMENT_FILE, load, load_bytes, load_path};
 #[cfg(test)]
 pub(crate) use load::{installed_family, load_fig, sketch_line};
-pub(crate) use load::{load_fig_pasted, read_capped, recovered, recovered_from, variables_param, write};
+pub(crate) use load::{load_fig_pasted, read_capped, recovered, recovered_document, recovered_from, variables_param, write};
 pub use open::MAX_RECENT;
 #[cfg(not(target_arch = "wasm32"))]
 pub use open::{ImportDestination, ImportedEdit};
@@ -111,14 +111,14 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "file.save",
             "Save",
-            "{path?, overwrite? (replace what another app wrote to the file since it was opened or saved, or a file that exists and isn't this document's own: without it that save is refused)} (only .lfig/.figcraft files: a bare name gets .lfig, other extensions are refused) (programmatic saves need a path the first time); a .fig path writes an experimental export copy of the shown document with `warnings`, keeping the native path, unsaved changes and version preview",
+            "{path?, overwrite?} Save .lfig or .figcraft (a bare name gets .lfig). Pass overwrite: true to replace another file or changes made on disk. Programmatic saves need a path the first time. Use file.export for .fig copies.",
             false,
             save
         ),
         spec!(
             "file.saveAs",
             "Save as",
-            "{path | data: true (no path: returns the file as base64 `data` with its `name`, for a download)} (no extension adds .lfig); a .fig path writes an experimental export copy of the shown document with `warnings`, keeping the native path, unsaved changes and version preview",
+            "{path | data: true, overwrite?} Save .lfig or .figcraft (a bare name gets .lfig). Pass overwrite: true to replace another file or changes made on disk. With data: true and no path, return base64 data and a name for download.",
             false,
             save_as
         ),
@@ -209,18 +209,26 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "file.recover",
             "Recover file",
-            "{path | data (base64: the copy's bytes, as the browser keeps them)}  open a recovery copy (written while the app runs, read back after a crash) as a document with unsaved changes and no path: saving asks where → {index}",
+            "{path | data (base64: the copy's bytes, as the browser keeps them)}  open a recovery copy (written while the app runs, read back after a crash) as a document with unsaved changes and no path: saving asks where → {index, warnings, imagesOmitted}",
             false,
             |s, p| {
-                let ds = match string(p, "data") {
-                    Some(d) => recovered_from(
-                        &base64::engine::general_purpose::STANDARD.decode(d.trim()).map_err(|e| bad("file.recover", format!("`data`: {e}")))?,
-                    )?,
-                    None => recovered(&req_string("file.recover", p, "path")?)?,
+                let (mut loaded, path) = match string(p, "data") {
+                    Some(d) => (
+                        recovered_from(
+                            &base64::engine::general_purpose::STANDARD.decode(d.trim()).map_err(|e| bad("file.recover", format!("`data`: {e}")))?,
+                        )?,
+                        None,
+                    ),
+                    None => {
+                        let path = req_string("file.recover", p, "path")?;
+                        (recovered(&path)?, Some(path))
+                    }
                 };
-                s.docs.push(ds);
+                let warnings = std::mem::take(&mut loaded.issues);
+                let images_omitted = loaded.images_omitted;
+                s.docs.push(recovered_document(loaded, path.as_deref()));
                 s.active = s.docs.len() - 1;
-                Ok(json!({"index": s.active}))
+                Ok(json!({"index": s.active, "warnings": warnings, "imagesOmitted": images_omitted}))
             }
         ),
         spec!("file.rename", "Rename file", "{name}", true, |s, p| {
@@ -442,7 +450,7 @@ pub fn export_file(doc: &Document, ids: &[NodeId], setting: &ExportSetting, scal
                 let (w, h) = lantern_fig_render::area_pixels(area, scale);
                 let max = lantern_fig_render::MAX_AREA_SIDE;
                 let too_large = lantern_fig_render::check_pixels(w, h).err();
-                EngineError::Other(if w <= f64::from(max) && h <= f64::from(max) && let Some(e) = too_large {
+                EngineError::Other(if let Some(e) = too_large {
                     format!("{e}. Use a smaller scale, or export as PDF or SVG")
                 } else if w > f64::from(max) || h > f64::from(max) {
                     format!(

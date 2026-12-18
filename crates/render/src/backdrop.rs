@@ -221,7 +221,7 @@ pub fn hide_above(doc: &mut Document, id: NodeId, roots: &[NodeId]) {
 pub fn render_beneath(doc: &Document, roots: &[NodeId], id: NodeId, view: &View) -> Option<Pixmap> {
     let mut beneath = doc.clone();
     hide_above(&mut beneath, id, roots);
-    let mut pix = Pixmap::new(view.width.clamp(1, 16_384), view.height.clamp(1, 16_384))?;
+    let mut pix = crate::new_pixmap(view.width, view.height)?;
     // The page's own layers, not the exported layer's: they count their depth from the roots.
     crate::draw::at_layer_depth(0, || crate::render_nodes_into(&beneath, roots, view, &mut pix));
     Some(pix)

@@ -125,6 +125,35 @@ fn a_failed_write_leaves_the_destination_alone_and_cleans_up() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+#[test]
+fn the_writer_syncs_the_complete_staging_file_before_replacing_the_destination() {
+    let d = dir("sync-before-replace");
+    let path = d.join("a.figcraft");
+    std::fs::write(&path, b"old").unwrap();
+    for fail in [true, false] {
+        let mut synced = false;
+        let result = crate::write_file_atomic_with_sync(&path, b"new payload", false, |file| {
+            synced = true;
+            assert_eq!(file.metadata().unwrap().len(), 11);
+            assert_eq!(std::fs::read(&path).unwrap(), b"old");
+            if fail {
+                return Err(std::io::Error::other("injected sync failure"));
+            }
+            file.sync_all()
+        });
+        assert!(synced);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "no staging file left behind");
+        if fail {
+            assert_eq!(result.unwrap_err().to_string(), "injected sync failure");
+            assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        } else {
+            result.unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"new payload");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_replaced_file_keeps_its_permissions() {

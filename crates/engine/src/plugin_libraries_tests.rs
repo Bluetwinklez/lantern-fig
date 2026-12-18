@@ -59,6 +59,24 @@ fn a_plugin_enables_the_library_it_ships_and_places_from_it() {
 }
 
 #[test]
+fn a_plugin_cannot_load_an_unshipped_library_through_an_enabled_link() {
+    use crate::file_access::{Roots, confined};
+    use std::sync::Arc;
+
+    let (dir, _) = kit("unshipped", &["Kit.figcraft"], |id| {
+        vec![("library.place", json!({"library": id, "component": "Logo"}))]
+    });
+    let mut s = import(&dir);
+    let other = dir.0.join("Other.figcraft");
+    ex(&mut s, "library.add", json!({"path": other.to_string_lossy()}));
+    let roots = Arc::new(Roots::new(&[dir.0.to_string_lossy().into_owned()], &[]).unwrap());
+
+    let error = confined(Some(&roots), || run_err(&mut s, ID));
+    assert!(error.contains("automation path rejected"), "{error}");
+    assert_eq!((enabled(&s), layer_count(&s)), (1, 0));
+}
+
+#[test]
 fn any_other_library_or_plugin_is_refused() {
     let other = |dir: &std::path::Path| dir.join("Other.figcraft").to_string_lossy().into_owned();
     for (case, path) in [("absolute", None), ("relative", Some("../Other.figcraft")), ("undeclared", Some("Icons.figcraft"))] {

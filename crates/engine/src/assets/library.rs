@@ -600,6 +600,10 @@ impl Cache {
         if !lantern_docpath::is_local(path) {
             return Err(EngineError::Other(format!("{path}: a library is opened only from this computer")));
         }
+        crate::plugins::read_shipped_library(std::path::Path::new(path), || self.load_local_limited(path, max_bytes))
+    }
+
+    fn load_local_limited(&mut self, path: &str, max_bytes: u64) -> Result<Arc<PublishedLibrary>> {
         let stamp = stat(path);
         // Checked before the cache: the limit is the caller's.
         if let Ok(st) = &stamp

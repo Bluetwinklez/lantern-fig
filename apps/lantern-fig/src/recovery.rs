@@ -3,12 +3,14 @@
 //!
 //! While the app runs, each document with unsaved changes is copied to `Recovery/<pid>/<uid>.figcraft`
 //! in the config folder, in the background, at most every [`INTERVAL`] seconds, and the copy goes
-//! once the document is saved or closed. The app holds a lock on its folder. At startup, the folders
-//! whose lock is free belong to runs that ended without closing: their copies open again as
-//! unsaved documents (`file.recover`). Each such copy **stays until this run has its own copy of
-//! the document** (or it is saved or closed): until then it is the only copy on disk, and a run
-//! that can't keep copies of its own leaves it for the next start. Then it goes, and its folder
-//! with its last copy. Closing the app normally removes its own.
+//! after the second successful disk save since it first needed a copy, or when the document is
+//! closed. A reverted edit can also make its copy unnecessary. The app holds a lock on its folder.
+//! At startup, folders whose lock is free belong to runs that ended without closing. Their copies
+//! open again as unsaved documents (`file.recover`). Each such copy **stays until this run has its own copy of
+//! the document** (or it completes two saves or is closed): until then it can be the only copy on
+//! disk, and a run that can't keep copies of its own leaves it for the next start. If any images
+//! were left out during restore, the old copy always stays. An emptied
+//! recovery folder goes with its last copy. Closing the app normally removes its own copies.
 //!
 //! A document that is one of your online files has a note beside its copy (`<uid>.online`, written
 //! after the copy it describes): the server, the file's id, and who the app was in the file with
@@ -28,8 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 use lantern_fig_engine::branches::{needs_copy, recovery_copy, stamp};
-use lantern_fig_engine::{DocState, Session};
-use lantern_fig_format::{Branch, Version};
+use lantern_fig_engine::Session;
 use serde_json::json;
 
 /// Seconds between copies of a document that keeps changing.
@@ -55,13 +56,15 @@ pub struct Recovery {
     stale: Vec<(u64, JoinHandle<()>)>,
     /// When (UI clock) the next copies are due.
     next: f64,
-    /// Copies of online files from earlier runs, kept until their outcome is known.
+    /// Copies from earlier runs still needed during recovery.
     waiting: Vec<Waiting>,
 }
 
 /// The state of the copy of one document: only a write that succeeded counts as a copy.
 #[derive(Default)]
 struct Copy {
+    /// The successful disk save count when this copy was first requested.
+    disk_saves_at_start: u64,
     /// The [`stamp`] whose copy was written.
     done: Option<Vec<u64>>,
     /// The write in flight: the stamp it copies, cancellation signal, and completion handle.
@@ -122,8 +125,12 @@ pub struct Waiting {
 enum Until {
     /// One of your online files, joined again as this session: its outcome.
     Session(u64),
-    /// Opened as document `uid`: this run's own copy of it (or its save or close).
+    /// Opened as document `uid`: this run's own copy of it (or its second save or close).
     Copied(u64),
+    /// Unloaded history or a library still needs this file by path as long as the tab is open.
+    Source(u64),
+    /// Some images did not load, so a replacement cannot cover the original copy.
+    ImagesOmitted,
 }
 
 /// What [`recover_all`] brought back.
@@ -133,6 +140,8 @@ pub struct Recovered {
     pub copies: usize,
     /// The copies kept until what they became is safe ([`Recovery::adopt`]).
     pub waiting: Vec<Waiting>,
+    /// Loader warnings grouped by recovered document for startup notifications.
+    pub warnings: Vec<String>,
 }
 
 impl Recovery {
@@ -154,9 +163,8 @@ impl Recovery {
         self.waiting.extend(waiting);
     }
 
-    /// Copy the documents that changed since their last copy and drop the copies of documents that
-    /// were saved or closed. Returns how long until it needs to run again (`None`: nothing pending,
-    /// an idle window can sleep).
+    /// Copy changed documents and clean up copies once they're no longer needed. Returns how long
+    /// until it needs to run again (`None`: nothing pending, an idle window can sleep).
     pub fn tick(&mut self, s: &Session, now: f64) -> Option<f64> {
         self.written.values_mut().for_each(Copy::reap);
         self.reap_stale();
@@ -164,8 +172,13 @@ impl Recovery {
         // A join on its way settles within its timeouts: look again soon. A copy waiting for this
         // run's own is looked at again with the next copies.
         let joining = self.waiting.iter().any(|w| matches!(w.until, Until::Session(_)));
-        let settling = if joining { Some(0.5) } else { (!self.waiting.is_empty()).then_some(INTERVAL) };
+        let settling = if joining {
+            Some(0.5)
+        } else {
+            self.waiting.iter().any(|w| matches!(w.until, Until::Copied(_))).then_some(INTERVAL)
+        };
         if now < self.next {
+            self.clean_up(s, false);
             return self.pending(s).then_some(self.next - now).or(settling);
         }
         self.write(s, false);
@@ -180,26 +193,29 @@ impl Recovery {
     }
 
     /// Remove earlier runs' copies once what they became is safe: copied here (the write
-    /// succeeded), saved or closed. An online file's copy goes once its outcome is known and every
-    /// document is safe, since which of them it became isn't known.
+    /// succeeded), saved twice or closed. An online file's copy goes once its outcome is known and
+    /// every document is safe, since which of them it became isn't known.
     pub fn settle(&mut self, s: &Session) {
         let joined = |w: &Waiting| matches!(w.until, Until::Session(id) if !s.live.recovering(id));
         if self.waiting.iter().any(joined) {
             self.write(s, true);
         }
-        let all_safe = s.docs.iter().all(|d| self.safe(s, d));
+        let all_safe = s.docs.iter().all(|d| !needs_copy(s, d) || self.has_copy(d.uid));
         let (done, waiting): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut self.waiting).into_iter().partition(|w| match w.until {
             Until::Session(_) => joined(w) && all_safe,
-            Until::Copied(uid) => s.docs.iter().find(|d| d.uid == uid).is_none_or(|d| self.safe(s, d)),
+            Until::Copied(uid) => s.docs.iter().find(|d| d.uid == uid).is_none_or(|d| {
+                (!needs_copy(s, d) && d.disk_saves() != 1) || self.has_copy(uid)
+            }),
+            Until::Source(uid) => !s.docs.iter().any(|d| d.uid == uid),
+            Until::ImagesOmitted => false,
         });
         self.waiting = waiting;
         done.into_iter().for_each(remove_kept);
     }
 
-    /// Whether document `d`'s work is on disk: saved (or nothing to keep), or copied here (a write
-    /// that succeeded) with no write in flight.
-    fn safe(&self, s: &Session, d: &DocState) -> bool {
-        !needs_copy(s, d) || self.written.get(&d.uid).is_some_and(|w| w.done.is_some() && w.flight.is_none())
+    /// Whether this run successfully wrote its own copy and has no write in flight.
+    fn has_copy(&self, uid: u64) -> bool {
+        self.written.get(&uid).is_some_and(|w| w.done.is_some() && w.flight.is_none())
     }
 
     fn reap_stale(&mut self) {
@@ -225,17 +241,22 @@ impl Recovery {
         }
     }
 
+    fn clean_up(&mut self, s: &Session, wait: bool) {
+        for (uid, w) in self.written.extract_if(|uid, w| {
+            s.docs.iter().find(|d| d.uid == *uid).is_none_or(|d| !needs_copy(s, d) && d.disk_saves() != w.disk_saves_at_start + 1)
+        }) {
+            let path = self.dir.join(format!("{uid}.figcraft"));
+            let note = path.with_extension(ONLINE);
+            Self::cancel_in_flight(&mut self.stale, uid, w, path, note, wait);
+        }
+    }
+
     /// Copy every document with unsaved changes; `wait`: before returning (after a panic).
     pub fn write(&mut self, s: &Session, wait: bool) {
-        for d in &s.docs {
+        self.clean_up(s, wait);
+        for d in s.docs.iter().filter(|d| needs_copy(s, d)) {
             let path = self.dir.join(format!("{}.figcraft", d.uid));
             let note = path.with_extension(ONLINE);
-            if !needs_copy(s, d) {
-                if let Some(w) = self.written.remove(&d.uid) {
-                    Self::cancel_in_flight(&mut self.stale, d.uid, w, path, note, wait);
-                }
-                continue;
-            }
             // A dropped copy's cleanup would remove the new copy: it ends first.
             if let Some(k) = self.stale.iter().position(|(uid, _)| *uid == d.uid) {
                 if !wait && !self.stale[k].1.is_finished() {
@@ -243,7 +264,7 @@ impl Recovery {
                 }
                 let _ = self.stale.swap_remove(k).1.join();
             }
-            let entry = self.written.entry(d.uid).or_default();
+            let entry = self.written.entry(d.uid).or_insert_with(|| Copy { disk_saves_at_start: d.disk_saves(), ..Copy::default() });
             // An emergency save must copy the newest revision: let the write in flight finish first.
             if wait {
                 entry.join();
@@ -256,6 +277,7 @@ impl Recovery {
                 continue;
             }
             let (doc, versions, branches) = recovery_copy(s, d);
+            let carried = d.carried().clone();
             // Which online file it is and what of the server's this very copy has (a line each:
             // the server, the file's id, then the session, client id, last change and the secret the
             // client id resumes with), while it
@@ -271,7 +293,7 @@ impl Recovery {
                     let _ = std::fs::remove_file(&note);
                     return false;
                 }
-                if !write_atomic(&path, &doc, &versions, &branches) {
+                if lantern_fig_format::save_file_private(&doc, &path, &versions, &branches, &carried).is_err() {
                     return false;
                 }
                 if cancel_bg.load(Ordering::Acquire) {
@@ -300,22 +322,12 @@ impl Recovery {
                 entry.flight = std::thread::Builder::new().name("recovery".into()).spawn(job).ok().map(|h| (stamp, cancel, h));
             }
         }
-        // Closed documents.
-        let open: Vec<u64> = s.docs.iter().map(|d| d.uid).collect();
-        let closed: Vec<u64> = self.written.keys().copied().filter(|uid| !open.contains(uid)).collect();
-        for uid in closed {
-            if let Some(w) = self.written.remove(&uid) {
-                let path = self.dir.join(format!("{uid}.figcraft"));
-                let note = self.dir.join(format!("{uid}.{ONLINE}"));
-                Self::cancel_in_flight(&mut self.stale, uid, w, path, note, wait);
-            }
-        }
     }
 
     /// Test hook: pretend a write of `uid` at `revision` is in flight in `writer`.
     #[cfg(test)]
     pub fn hold(&mut self, uid: u64, revision: u64, writer: JoinHandle<bool>) {
-        self.written.insert(uid, Copy { done: None, flight: Some((vec![revision], Arc::new(AtomicBool::new(false)), writer)) });
+        self.written.insert(uid, Copy { flight: Some((vec![revision], Arc::new(AtomicBool::new(false)), writer)), ..Copy::default() });
     }
 
     /// Test hook: whether a write of `uid` is in flight.
@@ -345,7 +357,7 @@ impl Recovery {
     pub fn finish(self) {
         let Self { dir, _lock, written, stale, waiting, .. } = self;
         // The documents earlier runs' copies became were saved or discarded too.
-        waiting.into_iter().filter(|w| matches!(w.until, Until::Copied(_))).for_each(remove_kept);
+        waiting.into_iter().filter(|w| matches!(w.until, Until::Copied(_) | Until::Source(_))).for_each(remove_kept);
         // Windows removes a folder only once nothing in it is open: copies being written first.
         for (_, cancel, h) in written.into_values().filter_map(|w| w.flight) {
             cancel.store(true, Ordering::Release);
@@ -403,18 +415,6 @@ fn rejoin_online(file: &Path, s: &mut Session) -> Option<u64> {
     s.execute("collab.recoverFile", &params).ok()?.get("session")?.as_u64()
 }
 
-/// Write `doc` with its version history and branches to `path` through a temporary file; false
-/// when it couldn't be written (the copy before it is still there).
-fn write_atomic(path: &Path, doc: &lantern_fig_engine::doc::Document, versions: &[Version], branches: &[Branch]) -> bool {
-    let Ok(bytes) = lantern_fig_format::save_bytes_with_history(doc, None, versions, branches) else { return false };
-    let tmp = path.with_extension("tmp");
-    if write_private(&tmp, &bytes).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return false;
-    }
-    std::fs::rename(&tmp, path).is_ok()
-}
-
 /// Write `bytes` to `path`, created (or cut back) readable by its owner only on Unix.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
@@ -469,12 +469,21 @@ pub fn recover_all(root: &Path, s: &mut Session) -> Recovered {
             out.waiting.push(Waiting { until: Until::Session(session), copy: file.to_path_buf(), _lock: Some(lock.clone()) });
             return;
         }
-        let before: Vec<u64> = s.docs.iter().map(|d| d.uid).collect();
-        if s.execute("file.recover", &json!({"path": file.to_string_lossy()})).is_ok() {
-            out.copies += 1;
-            if let Some(uid) = s.docs.iter().map(|d| d.uid).find(|u| !before.contains(u)) {
-                out.waiting.push(Waiting { until: Until::Copied(uid), copy: file.to_path_buf(), _lock: lock.cloned() });
+        let Ok(result) = s.execute("file.recover", &json!({"path": file.to_string_lossy()})) else { return };
+        out.copies += 1;
+        if let Ok(doc) = s.ds() {
+            let warnings: Vec<&str> = result["warnings"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect();
+            if !warnings.is_empty() {
+                out.warnings.push(format!("{}: {}", doc.doc.name, warnings.join("\n")));
             }
+            let until = if result["imagesOmitted"].as_u64().unwrap_or_default() > 0 {
+                Until::ImagesOmitted
+            } else if !doc.carried().is_empty() {
+                Until::Source(doc.uid)
+            } else {
+                Until::Copied(doc.uid)
+            };
+            out.waiting.push(Waiting { until, copy: file.to_path_buf(), _lock: lock.cloned() });
         }
     };
     let (mut free, mut held) = (Vec::new(), Vec::new());

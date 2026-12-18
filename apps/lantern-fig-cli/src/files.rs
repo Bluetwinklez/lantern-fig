@@ -97,6 +97,8 @@ fn children(doc: &Document, page: NodeId) -> Vec<NodeId> {
 /// Render a page's content (with the page background) at `scale`, shrinking to fit 16384 px.
 pub fn render_page(doc: &Document, page: NodeId, scale: f64) -> CliResult<lantern_fig_render::Pixmap> {
     let b = doc.page_content_bounds(page).ok_or_else(|| CliError::Failed("the page is empty: nothing to render".into()))?;
+    let (width, height) = ((b.width() * scale).ceil().max(1.0), (b.height() * scale).ceil().max(1.0));
+    lantern_fig_render::check_pixels(width, height).map_err(CliError::Failed)?;
     let side = b.width().max(b.height()).max(1e-6);
     let scale = scale.min(16_384.0 / side);
     let view = lantern_fig_render::View {
@@ -105,8 +107,6 @@ pub fn render_page(doc: &Document, page: NodeId, scale: f64) -> CliResult<lanter
         width: (b.width() * scale).ceil().max(1.0) as u32,
         height: (b.height() * scale).ceil().max(1.0) as u32,
     };
-    // Before any pixel buffer exists: a failed allocation aborts the process.
-    lantern_fig_render::check_pixels(f64::from(view.width), f64::from(view.height)).map_err(CliError::Failed)?;
     lantern_fig_render::render_view(doc, page, &view, &Default::default()).ok_or_else(|| CliError::Failed("render failed".into()))
 }
 
@@ -177,17 +177,27 @@ pub fn write_doc_carrying(
     io: &mut Io,
 ) -> CliResult<()> {
     let (all_versions, all_branches) = (versions.len() + carried.version_count(), branches.len() + carried.branch_count());
-    let history_lost = (all_versions > 0 || all_branches > 0 || !carried.is_empty())
-        .then(|| format!("the version history ({all_versions} versions, {all_branches} branches) was left out"));
     let e = ext(out);
     if lantern_fig_format::is_native_extension(&e) {
         if let Some(dir) = Path::new(out).parent().filter(|d| !d.as_os_str().is_empty()) {
             lantern_fig_engine::file_access::create_dir_all(dir).map_err(|e| CliError::Failed(e.to_string()))?;
         }
         let thumb = lantern_fig_engine::cmd::file::thumbnail(doc);
-        lantern_fig_engine::file_access::save_native_file_carrying(out, doc, thumb.as_deref(), (versions, branches, carried), &[], || Ok(()))
+        lantern_fig_engine::file_access::save_native_file_carrying(out, doc, thumb.as_deref(), (versions, branches, carried), &[], false, || Ok(()))
             .map_err(|e| CliError::Failed(e.to_string()))?;
         return Ok(());
+    }
+    let mut losses = Vec::new();
+    if all_versions > 0 || all_branches > 0 {
+        losses.push(format!("the version history ({all_versions} versions, {all_branches} branches) was left out"));
+    }
+    if carried.has_unloaded_library() {
+        losses.push("the unloaded published library was left out".into());
+    } else if !carried.is_empty() && losses.is_empty() {
+        losses.push("unloaded archive content was left out".into());
+    }
+    if !matches!(e.as_str(), "fig" | "penpot") {
+        notes(out, std::mem::take(&mut losses), strict, io)?;
     }
     let bytes = match e.as_str() {
         "json" => {
@@ -199,25 +209,25 @@ pub fn write_doc_carrying(
             .into_bytes(),
         "png" | "jpg" | "jpeg" | "webp" => encode(doc, &render_page(doc, page, 1.0)?, &e)?,
         "pdf" => page_pdf(doc, page, &PrintSettings::default())?,
-        "fig" => fig_bytes(doc, out, strict, history_lost, io)?,
-        "penpot" => penpot_bytes(doc, out, strict, history_lost, io)?,
+        "fig" => fig_bytes(doc, out, strict, losses, io)?,
+        "penpot" => penpot_bytes(doc, out, strict, losses, io)?,
         other => return Err(CliError::Usage(format!("unknown output format `.{other}` (lantern-fig, json, svg, png, jpg, webp, pdf, fig, penpot)"))),
     };
     write(out, &bytes)
 }
 
 /// `doc` as a `.fig` file (experimental) for `out`, with [`notes`] on what was left out.
-fn fig_bytes(doc: &Document, out: &str, strict: bool, history_lost: Option<String>, io: &mut Io) -> CliResult<Vec<u8>> {
+fn fig_bytes(doc: &Document, out: &str, strict: bool, losses: Vec<String>, io: &mut Io) -> CliResult<Vec<u8>> {
     let (bytes, mut warnings) = lantern_fig_engine::cmd::file::fig_bytes(doc).map_err(|e| CliError::Failed(e.to_string()))?;
-    warnings.extend(history_lost);
+    warnings.extend(losses);
     notes(out, warnings, strict, io)?;
     Ok(bytes)
 }
 
 /// `doc` as a Penpot archive for `out`, with [`notes`] on what was left out.
-fn penpot_bytes(doc: &Document, out: &str, strict: bool, history_lost: Option<String>, io: &mut Io) -> CliResult<Vec<u8>> {
+fn penpot_bytes(doc: &Document, out: &str, strict: bool, losses: Vec<String>, io: &mut Io) -> CliResult<Vec<u8>> {
     let (bytes, mut warnings) = lantern_fig_engine::cmd::file::penpot_bytes(doc).map_err(|e| CliError::Failed(e.to_string()))?;
-    warnings.extend(history_lost);
+    warnings.extend(losses);
     notes(out, warnings, strict, io)?;
     Ok(bytes)
 }
@@ -354,12 +364,12 @@ pub fn export(file: &str, out: &str, t: &Target, io: &mut Io) -> CliResult<i32> 
     let doc = load(file, io)?;
     // `.fig`: the whole file.
     if t.format.as_deref().map_or(ext(out) == "fig", |f| f.eq_ignore_ascii_case("fig")) {
-        write(out, &fig_bytes(&doc, out, t.strict, None, io)?)?;
+        write(out, &fig_bytes(&doc, out, t.strict, Vec::new(), io)?)?;
         outln!(io, "{out}");
         return Ok(0);
     }
     if t.format.as_deref().map_or(ext(out) == "penpot", |f| f.eq_ignore_ascii_case("penpot")) {
-        write(out, &penpot_bytes(&doc, out, t.strict, None, io)?)?;
+        write(out, &penpot_bytes(&doc, out, t.strict, Vec::new(), io)?)?;
         outln!(io, "{out}");
         return Ok(0);
     }
@@ -721,8 +731,8 @@ mod tests {
         let mut doc = Document::new("big");
         let page = doc.first_page().unwrap();
         doc.create(page, lantern_fig_doc::NodeKind::Frame, "Frame", 0.0, 0.0, 400.0, 300.0).unwrap();
-        let err = render_page(&doc, page, 64.0).unwrap_err();
-        assert!(matches!(&err, CliError::Failed(m) if m.starts_with("export too large (")), "{err:?}");
+        let err = render_page(&doc, page, 64.0).err().unwrap();
+        assert!(matches!(&err, CliError::Failed(m) if m.starts_with("export too large (25600x19200")), "{err:?}");
     }
 
     #[test]

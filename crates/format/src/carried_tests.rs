@@ -48,7 +48,7 @@ fn raw(bytes: &[u8], name: &str) -> (u32, Vec<u8>) {
 }
 
 fn has(bytes: &[u8], name: &str) -> bool {
-    zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().index_for_name(name).is_some()
+    zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().by_name_raw(name.as_bytes()).is_ok()
 }
 
 fn listed_versions(bytes: &[u8], dir: &str) -> Vec<String> {
@@ -186,13 +186,13 @@ fn a_file_saved_in_place_keeps_what_was_left_out_and_refuses_when_it_changed() {
     assert_eq!(loaded.carried.version_count(), 1);
     let name = format!("versions/v{MAX_VERSIONS}.json");
     for _ in 0..2 {
-        save_file_carrying(&loaded.doc, &path, None, &loaded.versions, &loaded.branches, &loaded.carried, &[], || Ok(())).unwrap();
+        save_file_carrying(&loaded.doc, &path, None, &loaded.versions, &loaded.branches, &loaded.carried, &[], false, || Ok(())).unwrap();
         assert_eq!(raw(&std::fs::read(&path).unwrap(), &name), raw(&original, &name));
     }
     // Replaced by a file without it: the save is refused and the file left as it is.
     let other = save_bytes(&Document::new("Other"), None).unwrap();
     std::fs::write(&path, &other).unwrap();
-    let err = save_file_carrying(&loaded.doc, &path, None, &loaded.versions, &loaded.branches, &loaded.carried, &[], || Ok(())).unwrap_err();
+    let err = save_file_carrying(&loaded.doc, &path, None, &loaded.versions, &loaded.branches, &loaded.carried, &[], false, || Ok(())).unwrap_err();
     assert!(err.to_string().contains("couldn't be copied"), "{err}");
     assert_eq!(std::fs::read(&path).unwrap(), other);
     let _ = std::fs::remove_file(&path);

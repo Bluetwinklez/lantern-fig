@@ -311,6 +311,7 @@ pub(crate) fn write_archive<W: Write + Seek>(
     branches: &[Branch],
     carried: &Carried,
 ) -> Result<(), FormatError> {
+    carried.check_save()?;
     let compact = crate::compact::CompactDocument::new(doc);
     let allow_compact = compact.is_compact();
     write_serialized_json_entry(z, "document.json", doc, &compact)?;

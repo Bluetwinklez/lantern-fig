@@ -4,7 +4,7 @@
 //! Writes the archive straight to a uniquely named sibling staging file through a buffered
 //! `lantern_zip::Writer<BufWriter<File>>`, streaming each lazy image member chunk-by-chunk from its
 //! backing store instead of holding the full archive or all images in memory. On completion, the
-//! staging file is closed and atomically renamed into place (releasing any matching backing
+//! staging file is synced, closed and atomically renamed into place (releasing any matching backing
 //! store's read handle across the rename so in-place saves succeed on Windows too).
 
 #![cfg(not(target_arch = "wasm32"))]
@@ -107,14 +107,24 @@ fn is_same_dest(a: &Path, b: &Path) -> bool {
 
 /// Create an exclusive uniquely named sibling staging file in the same directory as `path`
 /// using a short independent name so long destination filenames never exceed `NAME_MAX`.
-fn create_staging(path: &Path) -> std::io::Result<(PathBuf, File)> {
+fn create_staging(path: &Path, private: bool) -> std::io::Result<(PathBuf, File)> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
     for _ in 0..8 {
         let name = format!(".lantern-fig-tmp-{}-{}", std::process::id(), STREAM_STAGING.fetch_add(1, Ordering::Relaxed));
-        let tmp = dir.join(name);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        let mut tmp = dir.join(name);
+        if private {
+            // Recovery removes unfinished staging files at the next start.
+            tmp.set_extension("tmp");
+        }
+        match options.open(&tmp) {
             Ok(file) => {
-                if let Ok(old) = std::fs::metadata(path) {
+                if !private && let Ok(old) = std::fs::metadata(path) {
                     let _ = file.set_permissions(old.permissions());
                 }
                 return Ok((tmp, file));
@@ -140,7 +150,7 @@ pub fn save_file_with_history<Held>(
     extra_stores: &[Arc<dyn ImageLoader>],
     before_replace: impl FnOnce() -> Result<Held, FormatError>,
 ) -> Result<u64, FormatError> {
-    save_file_carrying(doc, path, thumbnail_png, versions, branches, &Carried::default(), extra_stores, before_replace)
+    save_file_carrying(doc, path, thumbnail_png, versions, branches, &Carried::default(), extra_stores, false, before_replace)
 }
 
 /// [`save_file_with_history`] also writing back, unchanged, what the file held that wasn't loaded
@@ -155,16 +165,47 @@ pub fn save_file_carrying<Held>(
     branches: &[Branch],
     carried: &Carried,
     extra_stores: &[Arc<dyn ImageLoader>],
+    create_only: bool,
     before_replace: impl FnOnce() -> Result<Held, FormatError>,
 ) -> Result<u64, FormatError> {
-    let (tmp, file) = create_staging(path).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
+    save_file_inner(doc, path, thumbnail_png, (versions, branches, carried), extra_stores, before_replace, false, create_only)
+}
+
+/// Stream a recovery archive with owner-only access on Unix from the first byte.
+pub fn save_file_private(
+    doc: &Document,
+    path: &Path,
+    versions: &[Version],
+    branches: &[Branch],
+    carried: &Carried,
+) -> Result<u64, FormatError> {
+    save_file_inner(doc, path, None, (versions, branches, carried), &[], || Ok(()), true, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn save_file_inner<Held>(
+    doc: &Document,
+    path: &Path,
+    thumbnail_png: Option<&[u8]>,
+    (versions, branches, carried): (&[Version], &[Branch], &Carried),
+    extra_stores: &[Arc<dyn ImageLoader>],
+    before_replace: impl FnOnce() -> Result<Held, FormatError>,
+    private: bool,
+    create_only: bool,
+) -> Result<u64, FormatError> {
+    let (tmp, file) = create_staging(path, private).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
     let write_result = (|| -> Result<u64, FormatError> {
+        #[cfg(unix)]
+        if private {
+            file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(io_err)?;
+        }
         let mut z = zip::ZipWriter::new(BufWriter::with_capacity(256 * 1024, file));
         version_store::write_archive(&mut z, doc, thumbnail_png, versions, branches, carried)?;
         let mut buf = z.finish().map_err(io_err)?;
         buf.flush().map_err(io_err)?;
         let file = buf.into_inner().map_err(|e| io_err(e.into_error()))?;
         let len = file.metadata().map_err(io_err)?.len();
+        file.sync_all().map_err(io_err)?;
         drop(file);
         Ok(len)
     })()
@@ -181,8 +222,13 @@ pub fn save_file_carrying<Held>(
     // If saving over a file currently backing one or more ZipImageStores, coordinate the rename
     // through the backing store so its open read handle is dropped before rename (Windows safety)
     // and reopened on the new archive afterwards.
-    let stores = matching_backing_stores(path, doc, (versions, branches, carried), extra_stores);
-    if let Some((primary, others)) = stores.split_first() {
+    let stores = if create_only { Vec::new() } else { matching_backing_stores(path, doc, (versions, branches, carried), extra_stores) };
+    if create_only {
+        // Creating a link to the finished sibling is atomic and fails if a file appeared while writing.
+        let linked = std::fs::hard_link(&tmp, path);
+        let _ = std::fs::remove_file(&tmp);
+        linked.map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
+    } else if let Some((primary, others)) = stores.split_first() {
         #[cfg(windows)]
         for other in others {
             other.release_backing_handle();
@@ -206,5 +252,7 @@ pub fn save_file_carrying<Held>(
         let _ = std::fs::remove_file(&tmp);
         return Err(FormatError::Io(format!("{}: {e}", path.display())));
     }
+    #[cfg(unix)]
+    crate::sync_parent_directory(path);
     Ok(written_bytes)
 }

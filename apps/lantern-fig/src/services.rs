@@ -513,12 +513,10 @@ pub fn shutdown(app: &mut FigApp, dir: Option<&Path>, recovery: Option<crate::re
 /// either version whole). They hold online owner tokens, so on Unix only the owner can read them.
 /// The recent files are merged with the ones on disk ([`merged_recents`]).
 pub(crate) fn write_prefs(dir: &Path, prefs: &Prefs) {
-    let tmp = dir.join("state.json.tmp");
     let mut kept = json!(prefs);
     kept["recent_files"] = json!(merged_recents(prefs, &read_state(dir)));
     let written = std::fs::create_dir_all(dir)
-        .and_then(|()| write_private(&tmp, json!({"prefs": kept}).to_string().as_bytes()))
-        .and_then(|()| std::fs::rename(&tmp, dir.join(STATE)));
+        .and_then(|()| lantern_fig_format::write_file_atomic_private(&dir.join(STATE), json!({"prefs": kept}).to_string().as_bytes()));
     if let Err(e) = written {
         log::warn!("preferences: couldn't save them in {}: {e}", dir.display());
     }

@@ -2,7 +2,10 @@
 //! Recovery copies: a run that ends without closing leaves copies of its unsaved documents that the
 //! next start opens again (a running app's are left alone); a normal quit leaves nothing.
 
+use std::sync::Arc;
+
 use lantern_fig_engine::Session;
+use lantern_fig_engine::doc::{ImageData, ImageLoader};
 use serde_json::json;
 
 use crate::recovery::{Recovery, recover, recover_all};
@@ -79,6 +82,44 @@ fn copies_in(d: &std::path::Path) -> usize {
     std::fs::read_dir(d).map_or(0, |d| d.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "figcraft")).count())
 }
 
+#[test]
+fn a_recovery_copy_survives_the_first_save_and_goes_after_the_next_successful_save() {
+    for adopted in [false, true] {
+        let root = root(if adopted { "save-cycle-adopted" } else { "save-cycle-current" });
+        let recovery_root = root.join("Recovery");
+        let (mut s, mut r, copy_dir) = if adopted {
+            let left = crashed(&edited(), &recovery_root);
+            let (s, r) = restart(&recovery_root);
+            (s, r, left)
+        } else {
+            let s = edited();
+            let mut r = Recovery::start(&recovery_root).unwrap();
+            r.write(&s, true);
+            (s, r, recovery_root.join(std::process::id().to_string()))
+        };
+        assert_eq!(copies_in(&copy_dir), 1);
+        let path = root.join("saved.figcraft");
+        s.execute("file.saveAs", &json!({"path": path.to_string_lossy()})).unwrap();
+        r.tick(&s, 0.0);
+        assert_eq!(copies_in(&copy_dir), 1, "the first save keeps the copy");
+
+        let blocked = root.join("missing").join("blocked.figcraft");
+        assert!(s.execute("file.saveAs", &json!({"path": blocked.to_string_lossy()})).is_err());
+        r.tick(&s, 20.0);
+        assert_eq!(copies_in(&copy_dir), 1, "a failed save keeps the copy");
+
+        s.execute("file.save", &json!({})).unwrap();
+        r.tick(&s, 21.0);
+        assert_eq!(copies_in(&copy_dir), 0, "the next successful save removes the copy");
+        let mut reopened = Session::empty();
+        reopened.execute("file.open", &json!({"path": path.to_string_lossy()})).unwrap();
+        assert_eq!(rectangles(reopened.doc().unwrap()), 1);
+        r.finish();
+        drop((s, reopened));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// The next start: the copies come back, and this run's recovery keeps them until it covers them.
 fn restart(root: &std::path::Path) -> (Session, Recovery) {
     let mut next = Session::empty();
@@ -100,6 +141,114 @@ fn a_recovered_copy_stays_until_this_run_has_its_own_copy() {
     assert!(!left.exists(), "covered by this run's copy, the old one goes");
     assert_eq!(copies_in(&root.join(std::process::id().to_string())), 1);
     r.finish();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn restore_warns_and_keeps_the_old_copy_when_an_image_is_omitted() {
+    let root = root("omitted-image");
+    let dir = root.join("crashed");
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("1.figcraft");
+    let mut doc = lantern_fig_engine::doc::Document::new("Image recovery");
+    let bad = b"damaged-image-test-payload";
+    doc.images.insert("damaged".into(), ImageData::new(Arc::new(bad.to_vec()), 1, 1));
+    doc.images.insert("intact".into(), ImageData::new(Arc::new(vec![1, 2, 3]), 1, 1));
+    let mut archive = lantern_fig_format::save_bytes(&doc, None).unwrap();
+    // Image payloads are stored. Changing one byte makes the ZIP checksum fail during restore.
+    let payload = archive.windows(bad.len()).position(|bytes| bytes == bad.as_slice()).unwrap();
+    archive[payload] ^= 0xff;
+    std::fs::write(&old, &archive).unwrap();
+
+    let mut session = Session::empty();
+    let recovered = recover_all(&root, &mut session);
+    assert_eq!(recovered.copies, 1);
+    assert!(recovered.warnings.iter().any(|w| w.contains("image damaged") && w.contains("left out")), "{:?}", recovered.warnings);
+    let images = &session.doc().unwrap().images;
+    assert!(!images.contains_key("damaged"));
+    assert!(images["intact"].is_lazy());
+
+    let mut recovery = Recovery::start(&root).unwrap();
+    recovery.adopt(recovered.waiting);
+    recovery.write(&session, true);
+    assert_eq!(copies_in(&root.join(std::process::id().to_string())), 1);
+    recovery.settle(&session);
+    assert_eq!(std::fs::read(&old).unwrap(), archive, "a partial replacement must leave the source intact");
+    assert_eq!(images["intact"].bytes().unwrap().as_slice(), &[1, 2, 3]);
+    drop(session);
+    recovery.settle(&Session::empty());
+    recovery.finish();
+    assert_eq!(std::fs::read(&old).unwrap(), archive, "a normal quit must also keep the source");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recovery_archive_grows_on_disk_while_an_image_is_still_streaming() {
+    use std::io::{self, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const CHUNK: usize = 64 * 1024;
+    const IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+
+    #[derive(Debug)]
+    struct Probe {
+        dir: std::path::PathBuf,
+        staged_bytes: AtomicU64,
+    }
+
+    impl ImageLoader for Probe {
+        fn store_id(&self) -> u64 {
+            1
+        }
+
+        fn load(&self, _: &str) -> Option<Arc<Vec<u8>>> {
+            None
+        }
+
+        fn stream_to(&self, _: &str, out: &mut dyn Write) -> io::Result<bool> {
+            let chunk = [0xAB; CHUNK];
+            let half = IMAGE_BYTES / (2 * CHUNK as u64);
+            for _ in 0..half {
+                out.write_all(&chunk)?;
+            }
+            let size = std::fs::read_dir(&self.dir)?
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().extension().is_some_and(|e| e == "tmp"))
+                .filter_map(|entry| entry.metadata().ok())
+                .map(|m| m.len())
+                .sum();
+            self.staged_bytes.store(size, Ordering::Relaxed);
+            for _ in 0..half {
+                out.write_all(&chunk)?;
+            }
+            Ok(true)
+        }
+    }
+
+    let root = root("stream-size");
+    let mut recovery = Recovery::start(&root).unwrap();
+    let dir = root.join(std::process::id().to_string());
+    let probe = Arc::new(Probe { dir: dir.clone(), staged_bytes: AtomicU64::new(0) });
+    let mut session = edited();
+    session
+        .doc_mut()
+        .unwrap()
+        .images
+        .insert("probe".into(), ImageData::lazy("probe".into(), IMAGE_BYTES, 1, 1, probe.clone()));
+    recovery.write(&session, true);
+    let staged = probe.staged_bytes.load(Ordering::Relaxed);
+    assert!((IMAGE_BYTES / 4..IMAGE_BYTES).contains(&staged), "staged bytes halfway through the image: {staged}");
+    let path = dir.join(format!("{}.figcraft", session.docs[0].uid));
+    assert!(std::fs::metadata(&path).unwrap().len() > IMAGE_BYTES);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let restored = lantern_fig_format::load_file_with_versions(&path).unwrap();
+    assert_eq!(restored.doc.images["probe"].byte_len(), IMAGE_BYTES);
+    drop(restored);
+    recovery.finish();
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -54,6 +54,31 @@ fn sync(s: &mut Session) -> Value {
 }
 
 #[test]
+fn read_access_plugin_cannot_write_an_image_file() {
+    use crate::file_access::{Roots, confined};
+    use crate::plugins_tests::{OnRefusal, TempDir, install, manifest, run_err, script};
+    use std::sync::Arc;
+
+    let dir = TempDir(folder("plugin-read"));
+    let path = dir.0.join("edit.png");
+    let roots = Arc::new(Roots::new(&[], &[dir.0.to_string_lossy().into_owned()]).unwrap());
+    let (mut s, id) = placed();
+    let params = json!({"ids": [id], "path": path});
+    let plugin = "org.test.image-edit";
+    let command = "image.editInLanternPhoto";
+    install(&mut s, manifest(plugin, "read", &[command]), &script(&[(command, params.clone())], OnRefusal::Fail, ""));
+
+    let error = confined(Some(&roots), || run_err(&mut s, plugin));
+    assert!(error.contains("isn't available to plugins"), "{error}");
+    assert!(!path.exists());
+    assert!(edit_paths(&s).is_empty());
+
+    // The same target and parameters can write when called by the host.
+    confined(Some(&roots), || s.execute(command, &params)).unwrap();
+    assert!(path.is_file());
+}
+
+#[test]
 fn each_save_of_the_edited_file_updates_the_same_fill_as_one_undo_step() {
     let dir = folder("saves");
     let (mut s, id) = placed();

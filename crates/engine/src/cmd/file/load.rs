@@ -3,16 +3,30 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{DocState, Document, EngineError, LineHeight, NodeId, NodeKind, Result, StyleKind, TextStyle, Value, bad, get, json};
 
-/// The recovery copy at `path` as a document with unsaved changes and no path.
-pub(crate) fn recovered(path: &str) -> Result<DocState> {
+/// Open a recovery copy through the capped, seekable native reader, keeping its diagnostics.
+pub(crate) fn recovered(path: &str) -> Result<lantern_fig_format::Loaded> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (resolved, file, len) = crate::file_access::open_capped(path, MAX_DOCUMENT_FILE)?;
+        lantern_fig_format::load_file_from(&resolved, file, len, lantern_fig_format::DEFAULT_ENCODED_CACHE_BYTES)
+            .map_err(|e| EngineError::Other(e.to_string()))
+    }
+    #[cfg(target_arch = "wasm32")]
     recovered_from(&read(path)?)
 }
 
-/// A recovery copy's bytes as a document with unsaved changes and no path (the browser keeps its
-/// copies in the page's storage, not in files).
-pub(crate) fn recovered_from(bytes: &[u8]) -> Result<DocState> {
-    let loaded = lantern_fig_format::load_bytes_with_versions(bytes).map_err(|e| EngineError::Other(e.to_string()))?;
-    Ok(DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).with_carried(loaded.carried).unsaved())
+/// The browser keeps its copies as bytes in the page's storage.
+pub(crate) fn recovered_from(bytes: &[u8]) -> Result<lantern_fig_format::Loaded> {
+    lantern_fig_format::load_bytes_with_versions(bytes).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+/// Restore a copy as an unsaved document without giving it a save destination.
+pub(crate) fn recovered_document(loaded: lantern_fig_format::Loaded, path: Option<&str>) -> DocState {
+    let mut doc = DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).with_carried(loaded.carried).unsaved();
+    if let Some(path) = path {
+        doc = doc.with_images_left_in_file(path, loaded.images_past_budget);
+    }
+    doc
 }
 
 /// The largest file opened or imported as a document. A `.figcraft` file keeps its images as

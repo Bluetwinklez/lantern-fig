@@ -535,6 +535,9 @@ fn main() -> eframe::Result {
     if let Some(message) = failed_open {
         fig.show_error(message);
     }
+    for warning in recovered.warnings {
+        fig.toast(warning);
+    }
     if let Some(link) = &args.join {
         lantern_fig_ui_egui::live::open_invite(&mut fig, link);
     }

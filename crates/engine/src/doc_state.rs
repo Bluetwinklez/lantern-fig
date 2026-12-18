@@ -120,6 +120,8 @@ pub struct DocState {
     /// The file on disk as this tab last read or wrote it: a save refuses to replace what another
     /// app (lantern-fig-cli, say) wrote to it since (#1330).
     pub(crate) on_disk: Option<library::Stamp>,
+    /// Successful disk saves of this tab, including saves that leave newer edits unsaved.
+    pub(crate) disk_saves: u64,
     /// A failed external refresh and its next automatic retry (transient, never saved).
     pub refresh_failure: Option<cmd::file::RefreshFailure>,
     /// Image fills being edited in another app (`image.editInLanternPhoto`; not saved).
@@ -197,6 +199,7 @@ impl DocState {
             last_duplicate: None,
             images_left_in_file: None,
             on_disk: None,
+            disk_saves: 0,
             refresh_failure: None,
             image_edits: Vec::new(),
             image_writes: BTreeMap::new(),
@@ -217,10 +220,16 @@ impl DocState {
         self
     }
 
-    /// The tab's file now holds what this tab read or wrote; any failed refresh is obsolete.
-    pub(crate) fn note_on_disk(&mut self) {
+    /// The tab's file was saved; any failed refresh is obsolete.
+    pub(crate) fn note_disk_save(&mut self) {
         self.on_disk = self.path.as_deref().and_then(|p| library::stat(p).ok());
         self.refresh_failure = None;
+        self.disk_saves += 1;
+    }
+
+    /// Number of completed disk saves since this tab opened.
+    pub fn disk_saves(&self) -> u64 {
+        self.disk_saves
     }
 
     pub fn images_lost_saving_to(&self, path: &str) -> Option<usize> {
@@ -320,6 +329,11 @@ impl DocState {
     pub fn with_carried(mut self, carried: lantern_fig_format::Carried) -> Self {
         self.carried = carried;
         self
+    }
+
+    /// Unloaded archive entries this document carries through saves and recovery snapshots.
+    pub fn carried(&self) -> &lantern_fig_format::Carried {
+        &self.carried
     }
 
     /// The branches, for editing (the file then has unsaved changes).

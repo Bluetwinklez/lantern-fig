@@ -96,13 +96,9 @@ pub struct Options {
 }
 
 pub(crate) fn new_pixmap(w: u32, h: u32) -> Option<Pixmap> {
-    let w = w.clamp(1, 16_384);
-    let h = h.clamp(1, 16_384);
     // Refused before anything is allocated: a failed allocation aborts the process.
-    if u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return None;
-    }
-    Pixmap::new(w, h)
+    check_pixels(f64::from(w.max(1)), f64::from(h.max(1))).ok()?;
+    Pixmap::new(w.clamp(1, 16_384), h.clamp(1, 16_384))
 }
 
 /// The most pixels (width times height) a render or export image can have: 128 megapixels, 512 MB
@@ -112,7 +108,7 @@ pub const MAX_PIXELS: u64 = 128_000_000;
 /// `Ok` when a `w` x `h` pixel image is within [`MAX_PIXELS`], else the "export too large (WxH)"
 /// error. Checked before any pixel buffer is allocated.
 pub fn check_pixels(w: f64, h: f64) -> Result<(), String> {
-    if w.is_finite() && h.is_finite() && w * h <= MAX_PIXELS as f64 {
+    if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && w * h <= MAX_PIXELS as f64 {
         return Ok(());
     }
     let side = |v: f64| if v.is_finite() { format!("{}", v as u64) } else { "?".to_string() };
@@ -440,7 +436,7 @@ pub fn render_alone(doc: &Document, id: NodeId, view: &View, how: Alone) -> Opti
             n.blend = lantern_fig_color::BlendMode::Normal;
         }
     }
-    let mut pix = Pixmap::new(view.width.clamp(1, 16_384), view.height.clamp(1, 16_384))?;
+    let mut pix = new_pixmap(view.width, view.height)?;
     render_nodes_into(&tmp, &[id], view, &mut pix);
     Some(pix)
 }

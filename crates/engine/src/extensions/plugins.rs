@@ -7,7 +7,9 @@
 //! layers on the canvas) are in [`crate::widgets`], installing from a server's plugin directory in
 //! [`crate::plugin_directory`]. See `docs/plugins.md`.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lantern_fig_plugin::{Instance, Limits, PluginError, RunOutput, UiChange};
@@ -15,6 +17,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, find_command};
+use crate::file_access::{self, Roots};
 use crate::params::{get, num, string};
 use crate::{EngineError, Result, Session, bad, spec};
 
@@ -201,28 +204,89 @@ fn refusal(m: &Manifest, command: &str, params: &Value) -> Option<String> {
     None
 }
 
-/// `library.add`'s parameters for a plugin: `path` must name one of the libraries its manifest
-/// declares, and becomes that file in the plugin's own `assets` folder (never any other file, nor
-/// one a link there points at). Also whether the file is in the app's own install folder, which is
-/// read past automation roots as the plugin's module is.
-fn shipped_library(s: &Session, m: &Manifest, params: &Value) -> std::result::Result<(Value, bool), String> {
+/// The host resolves a manifest asset name before dispatching `library.add`.
+fn shipped_library(assets: Option<&LibraryAssets>, m: &Manifest, params: &Value) -> std::result::Result<Value, String> {
     let name = string(params, "path").unwrap_or_default();
     let name = name.trim();
     if !m.permissions.libraries.iter().any(|l| l == name) {
         return Err(format!("`{name}` isn't one of the libraries {} asked permission to enable (`permissions.libraries`)", m.name));
     }
-    let installed = s.prefs.plugins.iter().find(|p| p.manifest.id == m.id);
-    let Some((p, folder)) = installed.and_then(|p| Some((p, std::path::Path::new(p.path.as_deref()?).parent()?))) else {
+    let Some(assets) = assets else {
         return Err(format!("{} was imported without its folder, so it has no libraries to enable", m.name));
     };
-    let assets = folder.join(crate::plugin_directory::ASSETS);
-    let file = assets.join(name);
-    let own = app_installed(s, p, &file);
-    let linked = |path: &std::path::Path| crate::file_access::link_metadata(path).is_ok_and(|m| m.is_symlink());
-    if as_app(own, || linked(&assets) || linked(&file)) {
-        return Err(format!("`{name}` is a link: {} can only enable library files in its own folder", m.name));
+    Ok(json!({"path": assets.folder.join(name).to_string_lossy()}))
+}
+
+/// Only the local library loader can borrow the caller's read access for manifest assets.
+struct LibraryAssets {
+    folder: PathBuf,
+    names: Vec<String>,
+    install_dir: Option<PathBuf>,
+    caller_roots: Option<Arc<Roots>>,
+}
+
+impl LibraryAssets {
+    fn for_plugin(s: &Session, m: &Manifest) -> Option<Self> {
+        if m.permissions.libraries.is_empty() {
+            return None;
+        }
+        let installed = s.prefs.plugins.iter().find(|p| p.manifest.id == m.id)?;
+        let folder = Path::new(installed.path.as_deref()?).parent()?.join(crate::plugin_directory::ASSETS);
+        Some(Self {
+            folder,
+            names: m.permissions.libraries.clone(),
+            install_dir: s.plugins.install_dir.clone().filter(|_| installed.source.is_some()),
+            caller_roots: file_access::current(),
+        })
     }
-    Ok((json!({"path": file.to_string_lossy()}), own))
+}
+
+thread_local! {
+    static LIBRARY_ASSETS: RefCell<Option<LibraryAssets>> = const { RefCell::new(None) };
+}
+
+fn with_library_assets<T>(assets: Option<LibraryAssets>, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<LibraryAssets>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LIBRARY_ASSETS.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(LIBRARY_ASSETS.with(|slot| slot.replace(assets)));
+    run()
+}
+
+/// Read a declared library asset with the same access as the installed plugin's module.
+/// Other library paths stay under the command's empty roots.
+pub(crate) fn read_shipped_library<T>(file: &Path, read: impl FnOnce() -> Result<T>) -> Result<T> {
+    let access = LIBRARY_ASSETS.with(|slot| {
+        let slot = slot.borrow();
+        let assets = slot.as_ref()?;
+        let name = file.file_name()?.to_str()?;
+        if file.parent() != Some(assets.folder.as_path()) || !assets.names.iter().any(|allowed| allowed.as_str() == name) {
+            return None;
+        }
+        let own = assets.install_dir.as_deref().is_some_and(|dir| file_access::within_app_folder(file, dir));
+        Some((own, assets.caller_roots.clone()))
+    });
+    let Some((own, roots)) = access else {
+        return read();
+    };
+    let read_asset = || {
+        // Check access before inspecting the original spelling, so links are not resolved away.
+        for path in file.parent().into_iter().chain(std::iter::once(file)) {
+            file_access::allow(path, file_access::Access::Read)?;
+            if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink()) {
+                return Err(EngineError::Other("a plugin library asset cannot be a link".into()));
+            }
+        }
+        read()
+    };
+    if !own && roots.is_some() {
+        file_access::confined(roots.as_ref(), read_asset)
+    } else {
+        file_access::app_owned(read_asset)
+    }
 }
 
 /// Whether `file` of plugin `p` lies in the app's own install folder (a plugin installed from a
@@ -315,10 +379,11 @@ impl lantern_fig_plugin::Host for EngineHost<'_> {
                 }
             }
         }
-        let (params, own) = if command == "library.add" { shipped_library(self.s, self.manifest, &params)? } else { (params, false) };
+        let assets = LibraryAssets::for_plugin(self.s, self.manifest);
+        let params = if command == "library.add" { shipped_library(assets.as_ref(), self.manifest, &params)? } else { params };
         let read_only = self.manifest.permissions.access == Access::Read;
         let ui_before = self.s.ui_requests.len();
-        let roots = Arc::new(crate::file_access::Roots::none());
+        let roots = Arc::new(Roots::none());
         let run = || {
             self.s.grouped(command, |s| {
                 let doc = s.ds()?.doc.clone();
@@ -334,12 +399,7 @@ impl lantern_fig_plugin::Host for EngineHost<'_> {
                 Ok(v)
             })
         };
-        // Only the host-resolved library asset retains its existing file access.
-        let r = if command == "library.add" {
-            as_app(own, run)
-        } else {
-            crate::file_access::confined(Some(&roots), run)
-        };
+        let r = with_library_assets(assets, || file_access::confined(Some(&roots), run));
         r.map(|mut v| {
             // A plugin gets the open files' and libraries' names, not where they are on disk or
             // the share links (with their tokens) that reach them (#1117).

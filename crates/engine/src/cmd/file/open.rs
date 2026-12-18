@@ -296,6 +296,7 @@ pub(super) fn refresh(s: &mut Session, p: &Value) -> Result<Value> {
             .with_branches(loaded.branches)
             .with_carried(loaded.carried);
         replacement.uid = ds.uid;
+        replacement.disk_saves = ds.disk_saves;
         replacement.revision = ds.revision.wrapping_add(1);
         replacement.view = ds.view.clone();
         replacement.view_from_prefs = ds.view_from_prefs;

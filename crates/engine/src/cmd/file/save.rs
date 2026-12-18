@@ -1,5 +1,4 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
-use super::export::export_fig;
 use super::load::{ext, file_stem, write};
 use super::open::remember;
 use super::*;
@@ -118,7 +117,7 @@ impl FileSnapshot {
         refuse_dropping_images(ds, path)?;
         refuse_overwriting_changes(ds.on_disk.as_ref(), path)?;
         write(path, bytes)?;
-        ds.note_on_disk();
+        ds.note_disk_save();
         Ok(self.saved_as_of(s))
     }
 
@@ -207,12 +206,11 @@ pub(super) fn color_profile(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"profile": profile.id(), "changed": changed}))
 }
 
-/// Native saves act on the current document; a `.fig` copy exports the version shown, and a
-/// pending Save As choice must leave it shown until its destination is known.
+/// Native saves act on the current document. Invalid destinations and pending choices leave the preview open.
 pub(crate) fn save_ends_preview(s: &Session, cmd: &str, p: &Value) -> bool {
     let path =
         string(p, "path").or_else(|| if cmd == "file.save" { s.docs.get(crate::branches::file_tab(s)).and_then(|ds| ds.path.clone()) } else { None });
-    path.is_some_and(|path| ext(&path) != "fig") || (cmd == "file.saveAs" && wants_data(p))
+    path.map_or_else(|| cmd == "file.saveAs" && wants_data(p), |path| native_target(&path).is_ok())
 }
 
 /// `file.saveAs` asked for the file's bytes instead of a path to write (the browser's download).
@@ -220,14 +218,10 @@ fn wants_data(p: &Value) -> bool {
     p.get("data").and_then(Value::as_bool) == Some(true)
 }
 
-/// Save the file of the active tab (the main file for a branch tab, with its branches), or export
-/// the active document as an experimental `.fig` copy without changing its native save state.
+/// Save the file of the active tab (the main file for a branch tab, with its branches).
 /// Without a path the file comes back as base64 `data` for the caller to deliver (#969). Saved
 /// to another file, the document takes that file's name, as its tab does.
 fn save_to(s: &mut Session, path: Option<String>, overwrite: bool) -> Result<Value> {
-    if let Some(path) = path.as_deref().filter(|p| ext(p) == "fig") {
-        return export_fig(s, &json!({"path": path}));
-    }
     let i = crate::branches::file_tab(s);
     let Some(path) = path else {
         // A download writes over no file.
@@ -240,23 +234,23 @@ fn save_to(s: &mut Session, path: Option<String>, overwrite: bool) -> Result<Val
     };
     let path = native_target(&path)?;
     check_destination(s, i, &path, overwrite)?;
-    refuse_foreign_overwrite(s, i, &path, overwrite)?;
+    let create_only = must_create(s, i, &path, overwrite)?;
     if let Some(uid) = s.docs.get(i).map(|ds| ds.uid) {
         cancel_saves(s, uid);
     }
-    save_native(s, i, path, overwrite)
+    save_native(s, i, path, overwrite, create_only)
 }
 
 /// Write tab `i`'s file to `path` (its checks passed) and mark it saved.
 #[cfg(not(target_arch = "wasm32"))]
-fn save_native(s: &mut Session, i: usize, path: String, overwrite: bool) -> Result<Value> {
+fn save_native(s: &mut Session, i: usize, path: String, overwrite: bool, create_only: bool) -> Result<Value> {
     let ds = s.docs.get_mut(i).ok_or(EngineError::NoDocument)?;
-    Ok(PreparedNativeSave::of(ds, path, overwrite)?.write()?.commit(s))
+    Ok(PreparedNativeSave::of(ds, path, overwrite, create_only)?.write()?.commit(s))
 }
 
 /// Write tab `i`'s file to `path` (its checks passed) and mark it saved.
 #[cfg(target_arch = "wasm32")]
-fn save_native(s: &mut Session, i: usize, path: String, _overwrite: bool) -> Result<Value> {
+fn save_native(s: &mut Session, i: usize, path: String, _overwrite: bool, _create_only: bool) -> Result<Value> {
     let ds = s.docs.get_mut(i).ok_or(EngineError::NoDocument)?;
     let snapshot = named_snapshot(ds, &path);
     let bytes = snapshot.encode_at(Some(&path))?;
@@ -264,7 +258,7 @@ fn save_native(s: &mut Session, i: usize, path: String, _overwrite: bool) -> Res
     let snapshot_doc = snapshot.doc.clone();
     ds.doc = snapshot.doc;
     ds.path = Some(path.clone());
-    ds.note_on_disk();
+    ds.note_disk_save();
     mark_saved(s, &json!({}))?;
     remember(s, &path);
     Ok(with_font_warning(&snapshot_doc, json!({"path": path, "bytes": bytes.len()})))
@@ -304,6 +298,7 @@ pub struct PreparedNativeSave {
     /// The tab's own file as it was on disk, rechecked right before it is replaced: another app
     /// can change it while the file is written. `None` with `overwrite` or for another file.
     on_disk: Option<crate::library::Stamp>,
+    create_only: bool,
     /// Open until the tab is reverted or closed ([`cancel_saves`]); held while the file is replaced.
     gate: Arc<std::sync::Mutex<bool>>,
 }
@@ -313,19 +308,20 @@ pub struct PreparedNativeSave {
 pub struct CompletedNativeSave {
     prepared: PreparedNativeSave,
     result: Value,
+    destination: std::path::PathBuf,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl PreparedNativeSave {
     /// `file.save` with `p`, prepared as [`Session::execute`] would start it, for writing on
-    /// another thread. `None` when the command must run itself: a `.fig` copy, a file with no path
+    /// another thread. `None` when the command must run itself: a file with no path
     /// yet, or a version shown in place of the document.
     pub fn prepare(s: &mut Session, p: &Value) -> Result<Option<Self>> {
         crate::cmd::refuse_unknown_params("file.save", p)?;
         crate::branches::sync(s);
         let i = crate::branches::file_tab(s);
         let ds = s.docs.get(i).ok_or(EngineError::NoDocument)?;
-        let Some(path) = string(p, "path").or_else(|| ds.path.clone()).filter(|path| ds.preview.is_none() && ext(path) != "fig") else {
+        let Some(path) = string(p, "path").or_else(|| ds.path.clone()).filter(|_| ds.preview.is_none()) else {
             return Ok(None);
         };
         // The tab's own file in another format (a Lantern Fig `.json`): `file.save` itself asks for Save as.
@@ -335,8 +331,8 @@ impl PreparedNativeSave {
         let overwrite = p.get("overwrite").and_then(Value::as_bool) == Some(true);
         let path = native_target(&path)?;
         check_destination(s, i, &path, overwrite)?;
-        refuse_foreign_overwrite(s, i, &path, overwrite)?;
-        Self::prepare_tab(s, i, path, overwrite).map(Some)
+        let create_only = must_create(s, i, &path, overwrite)?;
+        Self::prepare_tab(s, i, path, overwrite, create_only).map(Some)
     }
 
     /// Prepare the current tab's native Save As, after the dialog chose its extension.
@@ -349,7 +345,7 @@ impl PreparedNativeSave {
         // The picker already confirmed replacing an existing file.
         let path = native_target(path)?;
         check_destination(s, i, &path, false)?;
-        Self::prepare_tab(s, i, path, false).map(Some)
+        Self::prepare_tab(s, i, path, false, false).map(Some)
     }
 
     /// Use the same streamed atomic save and cancellation gate for automatic and explicit writes.
@@ -357,13 +353,16 @@ impl PreparedNativeSave {
         let Some(i) = s.docs.iter().position(|d| d.uid == uid && d.path.is_some()) else { return Ok(None) };
         let ds = &s.docs[i];
         let path = ds.path.clone().ok_or(EngineError::NoDocument)?;
+        if !lantern_fig_format::is_native_extension(&ext(&path)) {
+            return Ok(None);
+        }
         refuse_dropping_images(ds, &path)?;
         refuse_overwriting_changes(ds.on_disk.as_ref(), &path)?;
-        Self::prepare_tab(s, i, path, false).map(Some)
+        Self::prepare_tab(s, i, path, false, false).map(Some)
     }
 
-    fn prepare_tab(s: &mut Session, i: usize, path: String, overwrite: bool) -> Result<Self> {
-        let prepared = Self::of(s.docs.get_mut(i).ok_or(EngineError::NoDocument)?, path, overwrite)?;
+    fn prepare_tab(s: &mut Session, i: usize, path: String, overwrite: bool, create_only: bool) -> Result<Self> {
+        let prepared = Self::of(s.docs.get_mut(i).ok_or(EngineError::NoDocument)?, path, overwrite, create_only)?;
         s.save_gates.retain(|(_, gate)| gate.strong_count() > 0);
         s.save_gates.push((prepared.snapshot.uid, Arc::downgrade(&prepared.gate)));
         Ok(prepared)
@@ -371,25 +370,27 @@ impl PreparedNativeSave {
 
     /// The snapshot of `ds` saved to `path` (whose checks passed), with the images it needs from
     /// the file it replaces pinned.
-    fn of(ds: &mut DocState, path: String, overwrite: bool) -> Result<Self> {
+    fn of(ds: &mut DocState, path: String, overwrite: bool, create_only: bool) -> Result<Self> {
         let before = ds.doc.clone();
         let snapshot = named_snapshot(ds, &path);
         let live = lantern_fig_format::collect_live_images_carrying(&snapshot.doc, &snapshot.versions, &snapshot.branches, &snapshot.carried);
         let extra_stores = ds.pin_lazy_images_before_replace(&path, &live)?;
         let own_file = ds.path.as_deref().is_some_and(|p| crate::file_access::same_file(p, &path));
         let on_disk = ds.on_disk.clone().filter(|_| !overwrite && own_file);
-        Ok(Self { snapshot, path, before, extra_stores, on_disk, gate: Arc::new(std::sync::Mutex::new(true)) })
+        Ok(Self { snapshot, path, before, extra_stores, on_disk, create_only, gate: Arc::new(std::sync::Mutex::new(true)) })
     }
 
     /// Render the thumbnail and write the file atomically (any thread).
     pub fn write(self) -> Result<CompletedNativeSave> {
         let (doc_to_save, thumb) = self.snapshot.prepared(Some(&self.path));
+        let destination = crate::file_access::allow(&self.path, crate::file_access::Access::Write)?;
         let written = crate::file_access::save_native_file_carrying(
-            &self.path,
+            &destination,
             &doc_to_save,
             thumb.as_deref(),
             (self.snapshot.versions.as_slice(), self.snapshot.branches.as_slice(), &self.snapshot.carried),
             &self.extra_stores,
+            self.create_only,
             || {
                 // Held through the rename: a revert or close waits for it, or shuts the gate first.
                 let open = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -405,7 +406,7 @@ impl PreparedNativeSave {
         )?;
         let bytes = usize::try_from(written).unwrap_or(usize::MAX);
         let result = with_font_warning(&self.snapshot.doc, json!({"path": self.path, "bytes": bytes}));
-        Ok(CompletedNativeSave { prepared: self, result })
+        Ok(CompletedNativeSave { prepared: self, result, destination })
     }
 }
 
@@ -423,7 +424,7 @@ impl CompletedNativeSave {
     }
 
     fn commit_with(self, s: &mut Session, remember_path: bool) -> Value {
-        let Self { prepared: PreparedNativeSave { mut snapshot, path, before, .. }, result } = self;
+        let Self { prepared: PreparedNativeSave { mut snapshot, path, before, .. }, result, destination } = self;
         if let Some(ds) = snapshot.tab(s) {
             if snapshot.path.as_deref() != Some(path.as_str()) {
                 if Arc::ptr_eq(&ds.doc, &before) {
@@ -435,7 +436,8 @@ impl CompletedNativeSave {
                 ds.path = Some(path.clone());
                 snapshot.path = Some(path.clone());
             }
-            ds.note_on_disk();
+            ds.carried.saved_to(destination, &snapshot.branches, snapshot.doc.published.is_some());
+            ds.note_disk_save();
         }
         snapshot.saved_as_of(s);
         if remember_path {
@@ -484,6 +486,9 @@ fn check_destination(s: &Session, i: usize, path: &str, overwrite: bool) -> Resu
 /// The file a native save writes for `path`: a bare name gets `.lfig`, a native extension is kept,
 /// and any other extension is refused (a save never writes native data over a PNG, a text file, ...).
 fn native_target(path: &str) -> Result<String> {
+    if Path::new(path).file_name().is_none() {
+        return Err(EngineError::Other("a native save needs a file name".into()));
+    }
     let e = ext(path);
     if e.is_empty() {
         return Ok(format!("{}.{}", path.trim_end_matches('.'), lantern_fig_format::EXTENSION));
@@ -492,30 +497,29 @@ fn native_target(path: &str) -> Result<String> {
         return Ok(path.to_owned());
     }
     Err(EngineError::Other(format!(
-        "{}: a save writes .{} files (or a .fig export copy), not .{e}",
+        "{}: save requires .{} or .{} (use file.export for other formats)",
         file_stem(path),
-        lantern_fig_format::EXTENSION
+        lantern_fig_format::EXTENSION,
+        lantern_fig_format::LEGACY_EXTENSION,
     )))
 }
 
 /// Refuse (without `overwrite`) replacing a file that exists and isn't tab `i`'s own file.
 #[cfg(not(target_arch = "wasm32"))]
-fn refuse_foreign_overwrite(s: &Session, i: usize, path: &str, overwrite: bool) -> Result<()> {
-    if overwrite {
-        return Ok(());
-    }
+fn must_create(s: &Session, i: usize, path: &str, overwrite: bool) -> Result<bool> {
     // Outside the automation roots the answer is the roots' refusal, never whether a file is there.
     let target = crate::file_access::allow(path, crate::file_access::Access::Write)?;
     let own = s.docs.get(i).and_then(|ds| ds.path.as_deref()).is_some_and(|p| crate::file_access::same_file(p, path));
-    if !own && std::fs::symlink_metadata(target).is_ok() {
+    let create_only = !own && !overwrite;
+    if create_only && std::fs::symlink_metadata(target).is_ok() {
         return Err(EngineError::Other(format!("{} already exists and is not this document's file: pass `overwrite: true` to replace it", file_stem(path))));
     }
-    Ok(())
+    Ok(create_only)
 }
 
 #[cfg(target_arch = "wasm32")]
-fn refuse_foreign_overwrite(_s: &Session, _i: usize, _path: &str, _overwrite: bool) -> Result<()> {
-    Ok(())
+fn must_create(_s: &Session, _i: usize, _path: &str, _overwrite: bool) -> Result<bool> {
+    Ok(false)
 }
 
 /// Save to an explicit or current native path, retaining the explicit overwrite opt-in and

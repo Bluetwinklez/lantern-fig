@@ -687,6 +687,12 @@ fn command_reason(cmd: &str, params: Option<&Value>, depth: usize) -> Option<Str
     if depth > 16 {
         return Some("runs deeply nested commands".into());
     }
+    if ["path", "dir", "folder"].into_iter().any(|key| {
+        params.is_some_and(|p| p.get(key).is_some())
+            || lantern_fig_engine::cmd::param_names(cmd).is_some_and(|names| names.contains(&key))
+    }) {
+        return Some("reads or writes a file".into());
+    }
     if cmd == "command.batch" {
         return batch_reason(params, depth);
     }
@@ -694,12 +700,6 @@ fn command_reason(cmd: &str, params: Option<&Value>, depth: usize) -> Option<Str
         let params = params?;
         let inner = params.get("command").and_then(Value::as_str)?;
         return command_reason(inner, params.get("params"), depth + 1);
-    }
-    if ["path", "dir", "folder"].into_iter().any(|key| {
-        params.is_some_and(|p| p.get(key).is_some())
-            || lantern_fig_engine::cmd::param_names(cmd).is_some_and(|names| names.contains(&key))
-    }) {
-        return Some("reads or writes a file".into());
     }
     let file = [
         "file.open",
@@ -721,7 +721,9 @@ fn command_reason(cmd: &str, params: Option<&Value>, depth: usize) -> Option<Str
     if cmd.starts_with("collab.") {
         return Some("reaches a collaboration server".into());
     }
-    if ["plugin.", "plugins.", "library.", "libraries."].iter().any(|p| cmd.starts_with(p)) {
+    if ["plugin.", "plugins.", "library.", "libraries."].iter().any(|p| cmd.starts_with(p))
+        || matches!(cmd, "widget.insert" | "widget.click" | "widget.setText" | "widget.menu")
+    {
         return Some("installs or runs a plugin, or reaches a library server".into());
     }
     if cmd == "pref.publishServer" {
@@ -733,7 +735,7 @@ fn command_reason(cmd: &str, params: Option<&Value>, depth: usize) -> Option<Str
     if cmd == "icons.download" {
         return Some("downloads an icon library".into());
     }
-    if matches!(cmd, "board.linkPreview" | "board.openLink" | "text.openLink" | "help.checkForUpdates") {
+    if matches!(cmd, "board.linkPreview" | "board.openLink" | "text.openLink" | "help.page" | "help.checkForUpdates") {
         return Some("opens a link or contacts an online service".into());
     }
     if cmd.starts_with("variable.import") || cmd.starts_with("variable.export") || cmd.starts_with("codeConnect.") {
@@ -816,11 +818,20 @@ mod tests {
         let nested = json!({"commands": [{"command": "node.set"}, {"command": "command.batch", "params": {"commands": [{"command": "file.save"}]}}]});
         assert!(approval("batch", &nested).is_some());
         assert!(approval("run_command", &json!({"command": "command.batch", "params": nested})).is_some());
+        let with_folder = json!({"command": "command.batch", "params": {"folder": "output", "commands": [{"command": "node.set"}]}});
+        assert!(approval("run_command", &with_folder).is_some());
         assert!(approval("batch", &json!({"commands": [{"command": "node.set"}]})).is_none());
     }
 
     #[test]
     fn ask_mode_requires_allow_for_files_and_network() {
+        let (bridge, remote) = crate::bridge::pair("Test", Arc::new(|| {}));
+        // An unexpected dispatch fails immediately when the bridge has no receiver.
+        drop(bridge);
+        let provider = Provider::new("Test", ApiKind::OpenAiCompletions, "https://example.test/v1");
+        let mut agent = Agent::new(provider, remote);
+        assert!(agent.permission() == Permission::AskFiles);
+        let cancel = Arc::new(AtomicBool::new(false));
         for (command, params) in [
             ("image.editInLanternPhoto", json!({"path":"work.png"})),
             ("component.playground", json!({"path":"playground.html"})),
@@ -833,6 +844,32 @@ mod tests {
             let step = json!({"command":command,"params":params});
             assert!(approval("run_command", &step).is_some(), "{command}");
             assert!(approval("batch", &json!({"commands":[step]})).is_some(), "{command} in a batch");
+            let prompted = std::cell::Cell::new(false);
+            let result = agent.run_tool(
+                Invocation { id: command.into(), name: "run_command".into(), args_raw: step.to_string(), args: step },
+                &|event| {
+                    if let ChatEvent::Permission { args, reply, .. } = event {
+                        assert_eq!(args["command"], command);
+                        prompted.set(true);
+                        reply.send(false).unwrap();
+                    }
+                },
+                &cancel,
+            );
+            assert!(prompted.get(), "{command} did not prompt in Ask mode");
+            assert!(matches!(result, Block::ToolResult { ok: false, text, .. } if text.contains("the user denied this action")));
+        }
+    }
+
+    #[test]
+    fn opening_help_and_running_widget_plugins_need_approval() {
+        for command in ["help.page", "widget.insert", "widget.click", "widget.setText", "widget.menu"] {
+            let step = json!({"command": command});
+            assert!(approval("run_command", &step).is_some(), "{command}");
+            assert!(approval("batch", &json!({"commands": [step]})).is_some(), "{command} in a batch");
+        }
+        for command in ["widget.list", "widget.hover"] {
+            assert!(approval("run_command", &json!({"command": command})).is_none(), "{command}");
         }
     }
 

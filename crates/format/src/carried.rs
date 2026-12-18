@@ -46,6 +46,8 @@ struct CarriedBranch {
 pub struct Carried {
     /// The file the members are copied from when saved (`None`: they are held in memory).
     source: Option<PathBuf>,
+    /// The archive held content we could neither load nor retain.
+    blocked: Option<String>,
     members: BTreeMap<String, RawMember>,
     /// Versions of the file (`versions/<id>.json`), in index order.
     versions: Vec<NativeVersionEntry>,
@@ -65,7 +67,7 @@ impl Carried {
 
     /// Nothing was left out on open.
     pub fn is_empty(&self) -> bool {
-        self.versions.is_empty() && self.branch_versions.is_empty() && self.branches.is_empty() && self.library.is_empty()
+        self.blocked.is_none() && self.versions.is_empty() && self.branch_versions.is_empty() && self.branches.is_empty() && self.library.is_empty()
     }
 
     /// Versions of the file kept unloaded (the ones in branches not counted).
@@ -76,6 +78,36 @@ impl Carried {
     /// Branches kept unloaded.
     pub fn branch_count(&self) -> usize {
         self.branches.len()
+    }
+
+    /// Whether the published library was left unloaded.
+    pub fn has_unloaded_library(&self) -> bool {
+        !self.library.is_empty()
+    }
+
+    pub(crate) fn block_save(&mut self, member: &str) {
+        if self.blocked.is_none() {
+            self.blocked = Some(member.to_owned());
+        }
+    }
+
+    pub(crate) fn check_save(&self) -> Result<(), FormatError> {
+        match &self.blocked {
+            Some(member) => Err(FormatError::Io(format!("{member} wasn't loaded and couldn't be copied; nothing was saved"))),
+            None => Ok(()),
+        }
+    }
+
+    /// Use the newly saved archive for later copies, dropping entries explicitly replaced or removed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn saved_to(&mut self, path: PathBuf, branches: &[crate::Branch], published: bool) {
+        if self.source.is_some() {
+            self.source = Some(path);
+        }
+        self.branch_versions.retain(|(id, _)| branches.iter().any(|b| &b.id == id));
+        if published {
+            self.library.clear();
+        }
     }
 
     /// Whether a version of the file or of a branch kept unloaded has id `id` (new ids avoid them).
@@ -134,12 +166,10 @@ impl Carried {
     /// aren't in the archive.
     pub(crate) fn keep_branch<R: Read + Seek>(&mut self, raw: &mut ZipArchive<R>, entry: NativeBranchEntry) -> bool {
         let prefix = format!("branches/{}/", entry.id);
-        let base = format!("{prefix}base.json");
-        let head = format!("{prefix}head.json");
-        if raw.index_for_name(&base).is_none() || raw.index_for_name(&head).is_none() {
+        let members: Vec<String> = raw.file_names().filter_map(Result::ok).filter(|n| n.starts_with(&prefix)).map(|n| n.into_owned()).collect();
+        if members.is_empty() {
             return false;
         }
-        let members: Vec<String> = raw.file_names().filter_map(Result::ok).filter(|n| n.starts_with(&prefix)).map(|n| n.into_owned()).collect();
         let mut images: BTreeSet<String> = entry.base_images.iter().chain(&entry.head_images).cloned().collect();
         // Images of the branch's own versions, as its version index lists them.
         let index = format!("{prefix}versions/index.json");
@@ -160,14 +190,16 @@ impl Carried {
     }
 
     /// Keep every member of the published library (it couldn't be loaded).
-    pub(crate) fn keep_library<R: Read + Seek>(&mut self, raw: &mut ZipArchive<R>) {
+    pub(crate) fn keep_library<R: Read + Seek>(&mut self, raw: &mut ZipArchive<R>) -> bool {
         let members: Vec<String> =
             raw.file_names().filter_map(Result::ok).filter(|n| n.starts_with(LIBRARY_PREFIX)).map(|n| n.into_owned()).collect();
         for name in members {
-            if self.keep_member(raw, &name) {
-                self.library.push(name);
+            if !self.keep_member(raw, &name) {
+                return false;
             }
+            self.library.push(name);
         }
+        self.has_unloaded_library()
     }
 
     /// The images the carried versions and branches use (not the library's, which may be any).

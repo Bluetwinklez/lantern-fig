@@ -50,7 +50,7 @@ pub use density::{pixel_density, placed_size};
 pub use image_store::{DEFAULT_ENCODED_CACHE_BYTES, ZipImageStore};
 pub use library::{is_valid_library_id, read_library, read_library_within};
 #[cfg(not(target_arch = "wasm32"))]
-pub use streaming_save::{collect_live_images, collect_live_images_carrying, save_file_carrying, save_file_with_history};
+pub use streaming_save::{collect_live_images, collect_live_images_carrying, save_file_carrying, save_file_private, save_file_with_history};
 
 mod compact;
 mod density;
@@ -208,6 +208,8 @@ pub struct Loaded {
     pub versions: Vec<Version>,
     pub branches: Vec<Branch>,
     pub images_past_budget: usize,
+    /// Images left out because of limits, unreadable entries or missing data.
+    pub images_omitted: usize,
     /// Versions, branches and the published library left out (past a budget, or unreadable):
     /// pass it to the save ([`save_bytes_carrying`], [`save_file_carrying`]) so they stay in the file.
     pub carried: Carried,
@@ -215,7 +217,15 @@ pub struct Loaded {
 
 impl From<Document> for Loaded {
     fn from(doc: Document) -> Self {
-        Self { doc, issues: Vec::new(), versions: Vec::new(), branches: Vec::new(), images_past_budget: 0, carried: Carried::default() }
+        Self {
+            doc,
+            issues: Vec::new(),
+            versions: Vec::new(),
+            branches: Vec::new(),
+            images_past_budget: 0,
+            images_omitted: 0,
+            carried: Carried::default(),
+        }
     }
 }
 
@@ -680,7 +690,7 @@ fn load_archive<R: std::io::Read + std::io::Seek>(
     let text = String::from_utf8(unpacked.read(z, "document.json", limit)?).map_err(|e| FormatError::Corrupt(e.to_string()))?;
     let (mut doc, mut issues, own_images) = parse_json(&text)?;
     let ImagesRead { images, unread, past_budget } = read_images(z, own_images.as_ref(), budget, &mut unpacked);
-    report_lost_images(&mut issues, &unread, &past_budget, own_images.as_ref(), &images);
+    let images_omitted = report_lost_images(&mut issues, &unread, &past_budget, own_images.as_ref(), &images);
     let images_past_budget = past_budget.len();
     // Read from bytes: what is left out is kept compressed in memory.
     let mut carried = Carried::new(None);
@@ -693,7 +703,7 @@ fn load_archive<R: std::io::Read + std::io::Seek>(
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, versions, branches, images_past_budget, carried })
+    Ok(Loaded { doc, issues, versions, branches, images_past_budget, images_omitted, carried })
 }
 
 /// The published library into `doc.published`; one that can't be read is reported and carried.
@@ -706,13 +716,26 @@ fn read_published<R: std::io::Read + std::io::Seek>(
     unpacked: &mut Unpacked,
     carried: &mut Carried,
 ) {
-    match library::read(z, images, unpacked) {
+    let library = library::read(z, images, unpacked).and_then(|lib| {
+        if let Some(lib) = &lib {
+            for hash in lantern_fig_doc::used_images(&lib.doc) {
+                if !images.contains_key(&hash)
+                    && !lib.doc.images.contains_key(&hash)
+                    && (z.contains(&format!("images/{hash}")) || z.contains(&format!("library/images/{hash}")))
+                {
+                    return Err(FormatError::Corrupt(format!("library image `{hash}` wasn't loaded")));
+                }
+            }
+        }
+        Ok(lib)
+    });
+    match library {
         Ok(lib) => doc.published = lib.map(Arc::new),
         Err(e) => {
-            let kept = raw.is_some_and(|r| {
-                carried.keep_library(r);
-                !carried.library_members().is_empty()
-            });
+            let kept = raw.is_some_and(|r| carried.keep_library(r));
+            if !kept {
+                carried.block_save("the published library");
+            }
             issues.push(format!("the published library was skipped: {e}{}", stays(kept)));
         }
     }
@@ -803,7 +826,7 @@ fn report_lost_images(
     past_budget: &BTreeSet<String>,
     listed: Option<&BTreeSet<String>>,
     images: &BTreeMap<String, ImageData>,
-) {
+) -> usize {
     let mut lost: Vec<String> = unread
         .iter()
         .map(|(hash, e)| {
@@ -824,7 +847,8 @@ fn report_lost_images(
             lost.push(format!("image {hash} is used by the file but its data is missing: it is left out, and saving this file again drops it"));
         }
     }
-    let more = lost.len().saturating_sub(MAX_IMAGE_ISSUES);
+    let omitted = lost.len();
+    let more = omitted.saturating_sub(MAX_IMAGE_ISSUES);
     lost.truncate(MAX_IMAGE_ISSUES);
     issues.extend(lost);
     if more > 0 {
@@ -837,6 +861,7 @@ fn report_lost_images(
             issues.push(format!("{format} images require the desktop app to display; their original data is preserved when saving"));
         }
     }
+    omitted
 }
 
 /// `; it stays in the file` when a left-out entry was `kept` for the next save.
@@ -872,6 +897,7 @@ fn read_versions<R: std::io::Read + std::io::Seek>(
         Ok(v) => v,
         Err(e) => {
             issues.push(format!("the version history was skipped: {e}"));
+            carried.block_save(&index_name);
             return Vec::new();
         }
     };
@@ -881,9 +907,16 @@ fn read_versions<R: std::io::Read + std::io::Seek>(
     for e in index.versions {
         if !is_valid_version_id(&e.id) || !seen.insert(e.id.clone()) {
             issues.push("a version with an invalid id was skipped".into());
+            carried.block_save(&index_name);
             continue;
         }
-        let mut carry = |raw: Option<&mut zip::ZipArchive<R>>| raw.is_some_and(|r| carried.keep_version(r, dir, branch, e.clone()));
+        let mut carry = |raw: Option<&mut zip::ZipArchive<R>>| {
+            let kept = raw.is_some_and(|r| carried.keep_version(r, dir, branch, e.clone()));
+            if !kept {
+                carried.block_save(&format!("{dir}/{}.json", e.id));
+            }
+            kept
+        };
         if out.len() >= MAX_VERSIONS {
             let kept = carry(raw.as_deref_mut());
             if !past_count {
@@ -972,6 +1005,7 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
         Ok(v) => v,
         Err(e) => {
             issues.push(format!("the branches were skipped: {e}"));
+            carried.block_save(BRANCH_INDEX);
             return Vec::new();
         }
     };
@@ -982,10 +1016,14 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
     for e in index.branches {
         if !is_valid_version_id(&e.id) || !seen.insert(e.id.clone()) {
             issues.push("a branch with an invalid id was skipped".into());
+            carried.block_save(BRANCH_INDEX);
             continue;
         }
         if out.len() >= MAX_BRANCHES {
             let kept = raw.as_deref_mut().is_some_and(|r| carried.keep_branch(r, e.clone()));
+            if !kept {
+                carried.block_save(&format!("branch `{}`", e.id));
+            }
             if !past_count {
                 past_count = true;
                 issues.push(format!("only the first {MAX_BRANCHES} branches were loaded{}", if kept { "; the others stay in the file" } else { "" }));
@@ -1006,6 +1044,9 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
             (Ok(b), Ok(h)) => (b, h),
             (Err(err), _) | (_, Err(err)) => {
                 let kept = raw.as_deref_mut().is_some_and(|r| carried.keep_branch(r, e.clone()));
+                if !kept {
+                    carried.block_save(&format!("branch `{id}`"));
+                }
                 issues.push(format!("branch `{id}` was skipped: {err}{}", stays(kept)));
                 continue;
             }
@@ -1043,45 +1084,80 @@ pub fn save_file(doc: &Document, path: &std::path::Path, thumbnail_png: Option<&
 /// (`create_new`) and written through its own handle: a file or symlink that already exists at a
 /// staging name is never truncated or followed, and separate writers (also of separate processes)
 /// never share a staging file. On failure only the staging file this call created is removed, and
-/// `path` is replaced only on success. The rename replaces an existing destination on every
-/// platform (`std::fs::rename` uses `MoveFileEx` with `MOVEFILE_REPLACE_EXISTING` on Windows).
-/// (No `sync_all` yet: nothing around here promises durability across a power cut.)
+/// `path` is replaced only after the staging file is synced. The rename replaces an existing
+/// destination on every platform (`std::fs::rename` uses `MoveFileEx` with
+/// `MOVEFILE_REPLACE_EXISTING` on Windows).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_file_atomic_with_sync(path, bytes, false, std::fs::File::sync_all)
+}
+
+/// Like [`write_file_atomic`], with owner-only access on Unix from the first byte.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_file_atomic_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_file_atomic_with_sync(path, bytes, true, std::fs::File::sync_all)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_file_atomic_with_sync(
+    path: &std::path::Path,
+    bytes: &[u8],
+    private: bool,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
     static STAGING: AtomicU64 = AtomicU64::new(0);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
     // Three tries at a fresh name: the counter is unique within this process, so only a leftover
     // of a dead process that now shares our process id can collide, and the next counter won't.
     for _ in 0..3 {
         let mut name = path.as_os_str().to_os_string();
         name.push(format!(".tmp-lantern-fig-{}-{}", std::process::id(), STAGING.fetch_add(1, Relaxed)));
         let tmp = std::path::PathBuf::from(name);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        match options.open(&tmp) {
             Ok(mut file) => {
                 // The replacement keeps the destination's permissions from the start, so a private
                 // file's content is never readable under default ones (the open handle still writes).
-                if let Ok(old) = std::fs::metadata(path) {
+                if !private && let Ok(old) = std::fs::metadata(path) {
                     let _ = file.set_permissions(old.permissions());
                 }
-                if let Err(e) = file.write_all(bytes) {
+                let written = (|| {
+                    #[cfg(unix)]
+                    if private {
+                        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+                    }
+                    file.write_all(bytes)?;
+                    sync(&file)
+                })();
+                drop(file);
+                if let Err(e) = written.and_then(|()| std::fs::rename(&tmp, path)) {
                     let _ = std::fs::remove_file(&tmp);
                     return Err(e);
                 }
-                return match std::fs::rename(&tmp, path) {
-                    Ok(()) => Ok(()),
-                    // Leave nothing behind when the file can't take its place.
-                    Err(e) => {
-                        let _ = std::fs::remove_file(&tmp);
-                        Err(e)
-                    }
-                };
+                #[cfg(unix)]
+                sync_parent_directory(path);
+                return Ok(());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
     }
     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free staging name next to the file"))
+}
+
+/// Sync the renamed directory entry where supported. The rename has already committed by now.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn sync_parent_directory(path: &std::path::Path) {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+    if let Ok(dir) = std::fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
 }
 
 /// Extract `(hash -> (width, height))` from the `imageIndex` array in `document.json` without
@@ -1329,7 +1405,7 @@ fn load_archive_lazy(
         images.insert(hash.clone(), ImageData::lazy(hash, declared, w, h, Arc::clone(&store)));
     }
     let images_past_budget = past_budget.len();
-    report_lost_images(&mut issues, &unread, &past_budget, own_images.as_ref(), &images);
+    let images_omitted = report_lost_images(&mut issues, &unread, &past_budget, own_images.as_ref(), &images);
 
     // Replace placeholder image entries in versions and branches with the real lazy ImageData handles.
     let rebind_map = |map: &mut BTreeMap<String, ImageData>| {
@@ -1363,7 +1439,7 @@ fn load_archive_lazy(
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, versions, branches, images_past_budget, carried })
+    Ok(Loaded { doc, issues, versions, branches, images_past_budget, images_omitted, carried })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
