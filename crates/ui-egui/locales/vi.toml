@@ -1602,7 +1602,6 @@ status = "draft — needs native review"
 "and {n} more" = { other = "và {n} mục nữa" }
 "bleed marks" = "dấu tràn lề"
 "by {author}" = "bởi {author}"
-"call any command its access allows" = "gọi bất kỳ lệnh nào mà quyền truy cập cho phép"
 "call only: {commands}" = "chỉ gọi: {commands}"
 "can edit the document" = "có thể chỉnh sửa tài liệu"
 "conditional prototype actions nested too deeply were skipped" = "đã bỏ qua các hành động nguyên mẫu có điều kiện lồng quá sâu"

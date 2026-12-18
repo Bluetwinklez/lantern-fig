@@ -25,7 +25,7 @@ permissions its manifest asks for, and nothing more.
   can open its plugin's panel, whose buttons and fields redraw it, and since API 6 it can draw
   lines and SVG pictures.
 - **Permissions.** The manifest says whether the plugin only reads the document or may edit it, and
-  can narrow the commands it may call. Lantern Fig enforces both. Since API 8 it can also name
+  lists the commands it may call. An omitted or empty list grants a built-in set of read-only commands. Since API 8 it can also name
   libraries it ships, which it may then enable in the open file, and since API 9 web hosts it may
   read from.
 - **Distribution.** A team's own `lantern-fig-server` can keep a plugin directory: plugins are
@@ -107,8 +107,8 @@ link, a link in that folder or a plugin without the permission is refused, and t
 library's id, name and assets but not where the file is (a file that can't be read fails with a
 fixed message). A plugin imported without its folder
 (`plugin.import {manifest, wasm}`, the browser) has no files to enable. It needs `write` access,
-since enabling a library changes the file; the libraries named allow `library.add` even when
-`permissions.commands` leaves it out. Manage plugins lists them under the plugin, the install
+since enabling a library changes the file. A nonempty `permissions.commands` list is required.
+The libraries named allow `library.add` even when the list leaves it out. Manage plugins lists them under the plugin, the install
 confirmation says an API 8 plugin may enable libraries that come with it, and publishing to a
 directory refuses a plugin whose `assets` folder lacks one it names.
 
@@ -320,8 +320,8 @@ does, but there is no folder to keep a plugin in, so it lasts as long as the pag
 | `api` | The plugin API version the plugin was written for: `1` (the default), `2` (panels and settings), `3` (widgets), `4` (saving files, widget fields and property menus), `5` (panels from widgets), `6` (widget lines and SVG), `7` (the time), `8` (libraries it ships) or `9` (reading the web). A manifest asking for a newer one than Lantern Fig runs is refused, so a plugin that needs panels, widgets, `saveFile`, `libraries` or `network` fails clearly on an older Lantern Fig. |
 | `permissions.saveFile` | API 4: `true` lets the plugin offer a file to save (an exporter's output). Lantern Fig asks the user where it goes with its own Save dialog (a download in the browser); the plugin never gets a path. Manage plugins lists it ("can save files"). A plugin directory's entries don't carry it (their wire format stays as it is), so installing any API 4 plugin from one says it may offer files to save. |
 | `widget` | API 3: `true` when the plugin draws a widget (it's listed in Plugins ▸ Widgets). |
-| `permissions.access` | `read` (the default): commands that leave the document as it is; such plugins also run from Developer Mode's Inspect tab. `write`: edits too. |
-| `permissions.commands` | Optional allowlist: exact command ids or prefixes ending in `*` (`node.*`). Empty: any command the access allows. |
+| `permissions.access` | `read` (the default): read-only commands; such plugins also run from Developer Mode's Inspect tab. `write`: permits edits when commands are explicitly requested. |
+| `permissions.commands` | Optional allowlist: exact command ids or prefixes ending in `*` (`node.*`). Omitted or empty: the built-in read-only set (for example, `node.get`, `page.list`, and `view.get`), even with `write` access. The host checks every command against its own allow-list. |
 | `permissions.libraries` | API 8, with `write` access: up to 32 `.figcraft` file names in the plugin's `assets` folder (plain names, no folders) that it may enable with `library.add` (see [Libraries a plugin ships](#using-plugins)). |
 | `permissions.network` | API 9: `{allowedDomains, methods?}`, the exact hosts (1–16) the plugin may read from over HTTPS and the methods it uses (`GET`, `HEAD`; `GET` by default). Importing it needs the user's approval (see [Reading the web](#using-plugins)). |
 | `commands` | The menu commands, each `{id, label, params?}`. Without any, the plugin has one, `run`, unless it's a widget (a widget needs no command). |

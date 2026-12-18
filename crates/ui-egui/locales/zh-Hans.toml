@@ -1600,7 +1600,6 @@ status = "draft — needs native review"
 "and {n} more" = { other = "以及另外 {n} 个" }
 "bleed marks" = "出血标记"
 "by {author}" = "作者：{author}"
-"call any command its access allows" = "调用其访问权限允许的任何命令"
 "call only: {commands}" = "仅调用：{commands}"
 "can edit the document" = "可编辑文档"
 "can save files" = "可以保存文件"

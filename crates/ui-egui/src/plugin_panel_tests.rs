@@ -73,7 +73,7 @@ fn png(w: u32, h: u32) -> String {
 /// A session with that plugin's panel open.
 fn session() -> Session {
     let wasm = panel_module();
-    let manifest = json!({"id": "org.test.panel", "name": "Panel test", "main": "p.wasm", "api": 2, "permissions": {"access": "write"}});
+    let manifest = json!({"id": "org.test.panel", "name": "Panel test", "main": "p.wasm", "api": 2, "permissions": {"access": "write", "commands": ["shape.rectangle"]}});
     let mut s = Session::new();
     s.execute("plugin.import", &json!({"manifest": manifest, "wasm": base64::engine::general_purpose::STANDARD.encode(wasm)})).unwrap();
     s.execute("plugin.run", &json!({"id": "org.test.panel"})).unwrap();
@@ -139,7 +139,7 @@ fn a_colour_field_opens_the_colour_picker_and_two_panels_show_side_by_side() {
     assert_eq!(u.app.session.plugins.panel("org.test.panel").unwrap().values["accent"], "#00FF00");
     assert_eq!(layers(&u), before + 1);
     // A second plugin's panel opens beside the first.
-    let other = json!({"id": "org.test.other", "name": "Other", "main": "p.wasm", "api": 2, "permissions": {"access": "write"}});
+    let other = json!({"id": "org.test.other", "name": "Other", "main": "p.wasm", "api": 2, "permissions": {"access": "write", "commands": ["shape.rectangle"]}});
     let module = base64::engine::general_purpose::STANDARD.encode(panel_module());
     u.app.session.execute("plugin.import", &json!({"manifest": other, "wasm": module})).unwrap();
     u.app.session.execute("plugin.run", &json!({"id": "org.test.other"})).unwrap();

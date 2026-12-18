@@ -1671,7 +1671,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "এবং আরও {n}টি", other = "এবং আরও {n}টি" }
 "bleed marks" = "ব্লিড মার্ক"
 "by {author}" = "{author} দ্বারা"
-"call any command its access allows" = "এর অ্যাক্সেস অনুমতি দেয় এমন যেকোনো কমান্ড কল করুন"
 "call only: {commands}" = "শুধুমাত্র কল করুন: {commands}"
 "can edit the document" = "ডকুমেন্ট এডিট করতে পারেন"
 "can save files" = "ফাইল সেভ করতে পারে"

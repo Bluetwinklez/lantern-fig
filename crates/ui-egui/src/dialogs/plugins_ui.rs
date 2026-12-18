@@ -610,12 +610,11 @@ fn confirm_window(app: &mut FigApp, ctx: &Context, t: &Tokens) {
         widgets::label(ui, &trf("From {server}", &[("server", &server)]), t.text_secondary);
         ui.add_space(10.0);
         ui.label(RichText::new(tr("It asks permission to:")).font(semibold(11.0)).color(t.text));
-        let mut asks = vec![if e.access == "write" { tr("read and edit the document") } else { tr("read the document") }.to_string()];
-        asks.push(if e.commands.is_empty() {
-            tr("call any command its access allows").to_string()
-        } else {
-            trf("call only: {commands}", &[("commands", &e.commands.join(", "))])
-        });
+        let may_edit = e.access == "write" && !e.commands.is_empty();
+        let mut asks = vec![if may_edit { tr("read and edit the document") } else { tr("read the document") }.to_string()];
+        if !e.commands.is_empty() {
+            asks.push(trf("call only: {commands}", &[("commands", &e.commands.join(", "))]));
+        }
         if e.widget {
             asks.push(tr("put a widget on the canvas").to_string());
         }
@@ -627,7 +626,7 @@ fn confirm_window(app: &mut FigApp, ctx: &Context, t: &Tokens) {
         }
         // shortcut: the same holds for `permissions.libraries` (API 8, write access only): every
         // such plugin says it may enable the libraries it comes with.
-        if e.api >= 8 && e.access == "write" {
+        if e.api >= 8 && may_edit {
             asks.push(tr("enable libraries that come with it in your files, if it asks to").to_string());
         }
         for a in asks {

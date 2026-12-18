@@ -1676,7 +1676,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "en {n} meer", other = "en {n} meer" }
 "bleed marks" = "afloopmarkeringen"
 "by {author}" = "door {author}"
-"call any command its access allows" = "elke opdracht aanroepen die diens toegang toestaat"
 "call only: {commands}" = "alleen aanroepbaar: {commands}"
 "can edit the document" = "kan het document bewerken"
 "can save files" = "kan bestanden opslaan"

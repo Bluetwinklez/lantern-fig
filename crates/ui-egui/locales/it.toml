@@ -1910,7 +1910,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "e altro {n}", other = "e altri {n}" }
 "bleed marks" = "crocini di abbondanza"
 "by {author}" = "di {author}"
-"call any command its access allows" = "chiama qualsiasi comando consentito dal suo accesso"
 "call only: {commands}" = "chiama solo: {commands}"
 "can edit the document" = "può modificare il documento"
 "conditional prototype actions nested too deeply were skipped" = "le azioni condizionali del prototipo annidate troppo in profondità sono state saltate"

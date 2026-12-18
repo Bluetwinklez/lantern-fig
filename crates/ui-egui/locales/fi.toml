@@ -1793,7 +1793,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "ja vielä {n}", other = "ja vielä {n}" }
 "bleed marks" = "leikkuuvaramerkit"
 "by {author}" = "tekijä: {author}"
-"call any command its access allows" = "kutsua kaikkia käyttöoikeuksiensa sallimia komentoja"
 "call only: {commands}" = "kutsua vain: {commands}"
 "can edit the document" = "voi muokata asiakirjaa"
 "can save files" = "voi tallentaa tiedostoja"

@@ -144,9 +144,8 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     if manifest.permissions.access == lantern_fig_plugin::manifest::Access::Write && !approved.access.trim().eq_ignore_ascii_case("write") {
         return Err(fail("its manifest asks to write the document, but the directory showed it as read-only"));
     }
-    if !approved.commands.is_empty()
-        && (manifest.permissions.commands.is_empty() || manifest.permissions.commands.iter().any(|c| !approved.commands.contains(c)))
-    {
+    let requested = &manifest.permissions.commands;
+    if requested.is_empty() != approved.commands.is_empty() || requested.iter().any(|c| !approved.commands.contains(c)) {
         return Err(fail("its manifest asks for commands the directory didn't show"));
     }
     if manifest.permissions.network.is_some() {

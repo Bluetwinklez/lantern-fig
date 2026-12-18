@@ -86,8 +86,8 @@ impl Wat {
     }
 }
 
-fn v2(id: &str) -> Value {
-    let mut m = manifest(id, "write", &[]);
+fn v2(id: &str, commands: &[&str]) -> Value {
+    let mut m = manifest(id, "write", commands);
     m["api"] = json!(2);
     m
 }
@@ -130,7 +130,7 @@ fn a_panel_round_trip_keeps_state_and_edits_are_one_undo_step_per_callback() {
         ),
         "(call $ui_close)".into(),
     ];
-    install(&mut s, v2("org.test.panel"), &w.build(&steps));
+    install(&mut s, v2("org.test.panel", &["shape.rectangle"]), &w.build(&steps));
     let out = ex(&mut s, "plugin.run", json!({"id": "org.test.panel"}));
     assert_eq!(out["output"]["api"], 2);
     assert_eq!(out["panel"]["title"], "Sizes");
@@ -178,8 +178,8 @@ fn settings_persist_across_runs_per_plugin_and_are_capped() {
     let mut w = Wat::default();
     let steps = [format!("{} {}", w.get("palette"), w.set("palette", r#"{"name": "Ocean"}"#))];
     let wasm = w.build(&steps);
-    install(&mut s, v2("org.test.a"), &wasm);
-    install(&mut s, v2("org.test.b"), &wasm);
+    install(&mut s, v2("org.test.a", &[]), &wasm);
+    install(&mut s, v2("org.test.b", &[]), &wasm);
     assert!(std::mem::take(&mut s.plugins.unsaved), "installing asks the app to save the preferences at once");
     assert_eq!(ex(&mut s, "plugin.run", json!({"id": "org.test.a"}))["output"]["command"], "run", "nothing stored yet: it stores");
     assert!(std::mem::take(&mut s.plugins.unsaved), "a changed setting is saved at once too");
@@ -200,14 +200,14 @@ fn settings_persist_across_runs_per_plugin_and_are_capped() {
     let big = format!("\"{}\"", "x".repeat(30_000));
     let mut w = Wat::default();
     let steps = [format!("{} {} {}", w.set("one", &big), w.set("two", &big), w.set("three", &big))];
-    install(&mut s, v2("org.test.hoard"), &w.build(&steps));
+    install(&mut s, v2("org.test.hoard", &[]), &w.build(&steps));
     let out = ex(&mut s, "plugin.run", json!({"id": "org.test.hoard"}));
     assert!(out["output"].as_str().unwrap_or_default().contains("limited to 64 KB"), "{out}");
     assert_eq!(s.prefs.plugin_settings["org.test.hoard"].len(), 2);
     for (key, value) in [("bad\nkey", "1"), ("", "1"), ("k", "not json"), ("k", &"[".repeat(1000))] {
         let mut w = Wat::default();
         let steps = [w.set(key, value)];
-        install(&mut s, v2("org.test.junk"), &w.build(&steps));
+        install(&mut s, v2("org.test.junk", &[]), &w.build(&steps));
         let out = ex(&mut s, "plugin.run", json!({"id": "org.test.junk"}));
         assert!(out["output"].is_string(), "{key:?} = {value}: {out}");
         assert!(!s.prefs.plugin_settings.contains_key("org.test.junk"), "{key:?}");
@@ -227,7 +227,7 @@ fn junk_panels_and_values_are_refused() {
     ] {
         let mut w = Wat::default();
         let steps = [w.show(&spec)];
-        install(&mut s, v2("org.test.junk"), &w.build(&steps));
+        install(&mut s, v2("org.test.junk", &[]), &w.build(&steps));
         let out = ex(&mut s, "plugin.run", json!({"id": "org.test.junk"}));
         assert!(out["output"].as_str().unwrap_or_default().contains("panel"), "{out}");
         assert_eq!(ui(&mut s), Value::Null);
@@ -235,7 +235,7 @@ fn junk_panels_and_values_are_refused() {
     // Junk events never reach the plugin.
     let mut w = Wat::default();
     let steps = [w.show(&panel("P"))];
-    install(&mut s, v2("org.test.p"), &w.build(&steps));
+    install(&mut s, v2("org.test.p", &[]), &w.build(&steps));
     ex(&mut s, "plugin.run", json!({"id": "org.test.p"}));
     let before = ui(&mut s);
     for bad in [
@@ -270,7 +270,7 @@ fn a_callback_out_of_fuel_rolls_back_and_closes_the_panel() {
     let mut w = Wat::default();
     let edit = w.call("shape.rectangle", &json!({"x": 0, "y": 0, "width": 10, "height": 10}));
     let steps = [w.show(&panel("P")), format!("{edit} (return (i32.const 1))"), format!("{edit} (loop $l (br $l))")];
-    install(&mut s, v2("org.test.loop"), &w.build(&steps));
+    install(&mut s, v2("org.test.loop", &["shape.rectangle"]), &w.build(&steps));
     // The run's lower budget holds for its callbacks too.
     ex(&mut s, "plugin.run", json!({"id": "org.test.loop", "fuel": 2_000_000}));
     let (layers, undo) = (layer_count(&s), undo_len(&s));
@@ -292,8 +292,8 @@ fn closing_or_removing_ends_the_session_and_panels_open_side_by_side() {
     let mut w = Wat::default();
     let steps = [w.show(&panel("P"))];
     let wasm = w.build(&steps);
-    install(&mut s, v2("org.test.a"), &wasm);
-    install(&mut s, v2("org.test.b"), &wasm);
+    install(&mut s, v2("org.test.a", &[]), &wasm);
+    install(&mut s, v2("org.test.b", &[]), &wasm);
     ex(&mut s, "plugin.run", json!({"id": "org.test.a"}));
     assert_eq!(ex(&mut s, "plugin.close", json!({"id": "org.test.b"}))["closed"], false, "only its own");
     assert_eq!(ex(&mut s, "plugin.close", json!({"id": "org.test.a"}))["closed"], true);

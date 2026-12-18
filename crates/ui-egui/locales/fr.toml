@@ -1679,7 +1679,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "et {n} autre", other = "et {n} autres" }
 "bleed marks" = "repères de fond perdu"
 "by {author}" = "par {author}"
-"call any command its access allows" = "appeler toute commande que son accès autorise"
 "call only: {commands}" = "appeler seulement : {commands}"
 "can edit the document" = "peut modifier le document"
 "can save files" = "peut enregistrer des fichiers"

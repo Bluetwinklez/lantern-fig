@@ -1660,7 +1660,6 @@ status = "draft — needs native review"
 "and {n} more" = { other = "ほか {n} 件" }
 "bleed marks" = "裁ち落としトンボ"
 "by {author}" = "作成者：{author}"
-"call any command its access allows" = "アクセス権で許可された任意のコマンドの呼び出し"
 "call only: {commands}" = "次のコマンドのみの呼び出し：{commands}"
 "can edit the document" = "ドキュメントを編集できる"
 "can save files" = "ファイルを保存できる"

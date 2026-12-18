@@ -1811,7 +1811,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "மேலும் {n}", other = "மேலும் {n}" }
 "bleed marks" = "ப்ளீட் குறிகள்"
 "by {author}" = "{author} உருவாக்கியது"
-"call any command its access allows" = "அணுகல் அனுமதிக்கும் எந்தக் கட்டளையையும் அழைக்கலாம்"
 "call only: {commands}" = "இவற்றை மட்டும் அழைக்கலாம்: {commands}"
 "can edit the document" = "ஆவணத்தைத் திருத்தலாம்"
 "can save files" = "கோப்புகளைச் சேமிக்கலாம்"

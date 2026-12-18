@@ -1640,7 +1640,6 @@ status = "draft — needs native review"
 "and {n} more" = { other = "dan {n} lainnya" }
 "bleed marks" = "tanda bleed"
 "by {author}" = "oleh {author}"
-"call any command its access allows" = "memanggil perintah apa pun yang diizinkan aksesnya"
 "call only: {commands}" = "hanya memanggil: {commands}"
 "can edit the document" = "dapat mengedit dokumen"
 "can save files" = "dapat menyimpan file"

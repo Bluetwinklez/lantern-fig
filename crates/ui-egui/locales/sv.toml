@@ -1854,7 +1854,6 @@ name = "Svenska"
 "and {n} more" = { one = "och {n} till", other = "och {n} till" }
 "bleed marks" = "utfallsmärken"
 "by {author}" = "av {author}"
-"call any command its access allows" = "anropa alla kommandon som dess åtkomst tillåter"
 "call only: {commands}" = "anropa endast: {commands}"
 "can edit the document" = "kan redigera dokumentet"
 "can save files" = "kan spara filer"

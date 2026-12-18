@@ -103,7 +103,7 @@ fn any_other_library_or_plugin_is_refused() {
     // Imported without its folder, a plugin has no assets to enable.
     let mut s = Session::new();
     let manifest = json!({"id": ID, "name": "Kit", "main": "plugin.wasm", "api": 8,
-                          "permissions": {"access": "write", "libraries": ["Kit.figcraft"]}});
+                          "permissions": {"access": "write", "commands": ["library.add"], "libraries": ["Kit.figcraft"]}});
     install(&mut s, manifest, &script(&[("library.add", json!({"path": "Kit.figcraft"}))], OnRefusal::Fail, ""));
     assert!(run_err(&mut s, ID).contains("without its folder"));
     assert_eq!(enabled(&s), 0);

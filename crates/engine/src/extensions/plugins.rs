@@ -16,7 +16,8 @@ use lantern_fig_plugin::{Instance, Limits, PluginError, RunOutput, UiChange};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
-use crate::cmd::{CommandSpec, find_command};
+use super::plugin_commands::{CommandAccess, classify};
+use crate::cmd::CommandSpec;
 use crate::file_access::{self, Roots};
 use crate::params::{get, num, string};
 use crate::{EngineError, Result, Session, bad, spec};
@@ -115,53 +116,16 @@ impl OpenPanel {
     }
 }
 
-/// Command prefixes no plugin may call, whatever its permissions: files and the app (plugins get
-/// no file system), other documents, version history, the undo history, plugins themselves and
-/// nested batches (a run already is one undo step), widgets (only a click calls one back).
-const DENIED: &[&str] = &[
-    "widget.",
-    "file.",
-    "doc.",
-    "version.",
-    "app.",
-    "pref.",
-    "help.",
-    "plugin.",
-    "plugins.",
-    "libraries.",
-    "library.add",
-    // Contacts the servers a file names, and remembers them as yours (#1097).
-    "library.check",
-    // Uploads the open document to a server.
-    "library.publishToServer",
-    "edit.undo",
-    "edit.redo",
-    "edit.repeat",
-    "command.batch",
-    // Runs other commands inside (duplicate, edit, export), past this policy, like a batch.
-    "data.fill",
-    // Network sessions, online files and their recovery copies on disk.
-    "collab.",
-    // Opens files in new windows.
-    "window.",
-    "view.theme",
-    "image.editInLanternPhoto",
-    "image.syncEdits",
-    "board.linkPreview",
-    "font.download",
-    "icons.download",
-];
-/// Read-only exceptions to [`DENIED`].
-const ALLOWED: &[&str] = &["doc.list", "version.list"];
-
 /// Why a plugin may not call `command` with `params` (before running it), if it may not. A plugin
-/// with `permissions.libraries` may call `library.add`, whose `path` [`shipped_library`] replaces.
+/// with write access, a nonempty command list and `permissions.libraries` may call `library.add`.
+/// The host replaces its `path` through [`shipped_library`].
 fn refusal(m: &Manifest, command: &str, params: &Value) -> Option<String> {
-    let ships_libraries = command == "library.add" && !m.permissions.libraries.is_empty();
-    if DENIED.iter().any(|p| command.starts_with(p)) && !ALLOWED.contains(&command) && !ships_libraries {
+    let access = classify(command);
+    let ships_libraries = access == Some(CommandAccess::ShippedLibrary) && !m.permissions.libraries.is_empty();
+    if matches!(access, None | Some(CommandAccess::Unavailable | CommandAccess::ShippedLibrary)) && !ships_libraries {
         return Some(format!("`{command}` isn't available to plugins"));
     }
-    // A preview runs its inner command, which the plugin's permissions and the denied list must cover too.
+    // A preview runs its inner command, which must pass the same plugin policy.
     // An inner command that can't be previewed (a nested preview) is refused by the preview itself,
     // before it runs: descending into its parameters first would only rescan them.
     if command == "text.preview"
@@ -186,20 +150,20 @@ fn refusal(m: &Manifest, command: &str, params: &Value) -> Option<String> {
     if command == "variable.import" && get(params, "variables").and_then(Value::as_str).is_some_and(|t| !t.trim_start().starts_with('{')) {
         return Some("plugins can't read files: pass the variables JSON itself".into());
     }
-    // A saved version is the file's history, which plugins can't read (`version.` is denied).
+    // A saved version can contain document data beyond the active snapshot.
     if command == "dev.compare" && get(params, "version").is_some_and(|v| !v.is_null()) {
         return Some("plugins can't read saved versions: leave out `version`".into());
     }
-    if !m.permissions.allows(command) && !ships_libraries {
+    let edits = matches!(access, Some(CommandAccess::Write | CommandAccess::ShippedLibrary));
+    if edits && m.permissions.access == Access::Read {
+        return Some(format!("`{command}` requires write access, and {} may only read", m.name));
+    }
+    if m.permissions.commands.is_empty() {
+        if access != Some(CommandAccess::DefaultRead) {
+            return Some(format!("`{command}` requires an explicit manifest command list; the default read-only commands do not include it"));
+        }
+    } else if !m.permissions.allows(command) && !ships_libraries {
         return Some(format!("`{command}` isn't in the commands {} asked permission for", m.name));
-    }
-    if m.permissions.access == Access::Read && find_command(command).is_some_and(|c| c.history) {
-        return Some(format!("`{command}` edits the document, and {} may only read it", m.name));
-    }
-    // Branches live beside the document (not in its undo history or its `Arc`), so the write
-    // checks below don't see them change.
-    if m.permissions.access == Access::Read && matches!(command, "branch.create" | "branch.updateFromMain" | "branch.merge" | "branch.archive") {
-        return Some(format!("`{command}` changes the file's branches, and {} may only read it", m.name));
     }
     None
 }
@@ -381,7 +345,7 @@ impl lantern_fig_plugin::Host for EngineHost<'_> {
         }
         let assets = LibraryAssets::for_plugin(self.s, self.manifest);
         let params = if command == "library.add" { shipped_library(assets.as_ref(), self.manifest, &params)? } else { params };
-        let read_only = self.manifest.permissions.access == Access::Read;
+        let read_only = self.manifest.permissions.access == Access::Read || self.manifest.permissions.commands.is_empty();
         let ui_before = self.s.ui_requests.len();
         let roots = Arc::new(Roots::none());
         let run = || {
@@ -938,7 +902,7 @@ mod refusal_tests {
         s.execute("file.new", &json!({})).unwrap();
         for access in ["read", "write"] {
             let m = Manifest::parse(
-                &json!({"id":"x.y","name":"X","main":"plugin.wasm","permissions":{"access":access}}).to_string(),
+                &json!({"id":"x.y","name":"X","main":"plugin.wasm","permissions":{"access":access,"commands":["image.*","inspect.compare","board.linkPreview"]}}).to_string(),
             )
             .unwrap();
             let mut host = EngineHost { s: &mut s, manifest: &m, saves: 0, requests: 0 };
@@ -958,13 +922,33 @@ mod refusal_tests {
 
     #[test]
     fn plugins_refuse_path_parameters_across_the_command_registry() {
-        let m = Manifest::parse(r#"{"id":"x.y","name":"X","main":"plugin.wasm","permissions":{"access":"write"}}"#).unwrap();
+        let mut m = Manifest::parse(r#"{"id":"x.y","name":"X","main":"plugin.wasm","permissions":{"access":"write"}}"#).unwrap();
         for command in crate::all_commands() {
+            m.permissions.commands = vec![command.id.into()];
             for key in ["path", "dir", "folder"] {
                 let params = json!({(key): "unused"});
                 assert!(refusal(&m, command.id, &params).is_some(), "{}: {key}", command.id);
             }
         }
+    }
+
+    #[test]
+    fn default_manifest_admits_only_default_reads_across_the_command_registry() {
+        let m = Manifest::parse(
+            r#"{"id":"x.y","name":"X","main":"plugin.wasm","api":8,"permissions":{"access":"write","libraries":["Kit.figcraft"]}}"#,
+        )
+        .unwrap();
+        for spec in crate::all_commands() {
+            assert_eq!(
+                refusal(&m, spec.id, &Value::Null).is_none(),
+                classify(spec.id) == Some(CommandAccess::DefaultRead),
+                "{}",
+                spec.id
+            );
+        }
+        let mut explicit = m;
+        explicit.permissions.commands = vec!["node.*".into()];
+        assert!(refusal(&explicit, "node.futureCommand", &Value::Null).is_some());
     }
 
     #[test]

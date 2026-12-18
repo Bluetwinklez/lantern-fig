@@ -1739,7 +1739,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "i još {n}", few = "i još {n}", other = "i još {n}" }
 "bleed marks" = "oznake prelijevanja"
 "by {author}" = "autor: {author}"
-"call any command its access allows" = "poziva bilo koju naredbu koju njegov pristup dozvoljava"
 "call only: {commands}" = "poziva samo: {commands}"
 "can edit the document" = "može uređivati dokument"
 "can save files" = "može čuvati datoteke"

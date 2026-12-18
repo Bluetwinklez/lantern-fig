@@ -301,7 +301,7 @@ fn publishing_refuses_a_linked_asset_instead_of_bundling_what_it_points_at() {
 #[test]
 fn a_bundle_asking_for_more_than_the_directory_showed_is_not_installed() {
     let (mut s, d) = session();
-    // Shown as read-only with one command; the bundle's manifest asks to write, any command.
+    // Shown as read-only with one command; the bundle's manifest asks for write access.
     let text =
         json!({"id": ID, "name": "Tiny", "version": "1.0.0", "author": "Ada", "main": "tiny.wasm", "permissions": {"access": "write"}}).to_string();
     let b = Bundle { manifest: text, wasm: wasm(), assets: vec![] }.encode();
@@ -319,6 +319,15 @@ fn a_bundle_asking_for_more_than_the_directory_showed_is_not_installed() {
     e.commands = vec!["node.get".into()];
     d.lock().unwrap().plugins.clear();
     d.lock().unwrap().plugins.push((e, b));
+    s.execute("plugin.directory.list", &json!({"server": "ws://127.0.0.1:9/"})).unwrap();
+    let err = s.execute("plugin.directory.install", &json!({"id": ID, "confirm": true})).unwrap_err().to_string();
+    assert!(err.contains("commands"), "{err}");
+    // An entry showing the read-only defaults cannot authorize explicit edits.
+    let text = json!({"id": ID, "name": "Tiny", "version": "1.0.1", "author": "Ada", "main": "tiny.wasm", "permissions": {"access": "write", "commands": ["node.set"]}}).to_string();
+    let b = Bundle { manifest: text, wasm: wasm(), assets: vec![] }.encode();
+    let mut e = entry(ID, "1.0.1", &b);
+    e.access = "write".into();
+    d.lock().unwrap().plugins = vec![(e, b)];
     s.execute("plugin.directory.list", &json!({"server": "ws://127.0.0.1:9/"})).unwrap();
     let err = s.execute("plugin.directory.install", &json!({"id": ID, "confirm": true})).unwrap_err().to_string();
     assert!(err.contains("commands"), "{err}");

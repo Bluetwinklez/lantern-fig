@@ -1675,7 +1675,6 @@ name = "Русский"
 "and {n} more" = { one = "и ещё {n}", few = "и ещё {n}", many = "и ещё {n}", other = "и ещё {n}" }
 "bleed marks" = "метки вылета"
 "by {author}" = "автор: {author}"
-"call any command its access allows" = "вызывать любые команды в рамках разрешений"
 "call only: {commands}" = "вызывать только: {commands}"
 "can edit the document" = "может редактировать документ"
 "can save files" = "может сохранять файлы"

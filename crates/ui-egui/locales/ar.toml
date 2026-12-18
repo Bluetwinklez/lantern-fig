@@ -1724,7 +1724,6 @@ status = "draft — needs native review"
 "and {n} more" = { other = "والمزيد، العدد: {n}" }
 "bleed marks" = "علامات نزف الطباعة"
 "by {author}" = "بواسطة {author}"
-"call any command its access allows" = "استدعاء أي أمر تسمح به صلاحياتها"
 "call only: {commands}" = "استدعاء هذه الأوامر فقط: {commands}"
 "can edit the document" = "يمكنها تحرير المستند"
 "can save files" = "يمكنها حفظ الملفات"

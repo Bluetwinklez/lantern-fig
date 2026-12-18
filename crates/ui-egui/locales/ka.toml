@@ -2072,7 +2072,6 @@ status = "draft — reviewed by a native speaker, awaiting a maintainer's approv
 "an unknown version" = "უცნობი ვერსია"
 "bleed marks" = "ჭრისპირა არის ნიშნები"
 "by {author}" = "ავტორი: {author}"
-"call any command its access allows" = "ნებისმიერი ბრძანების გამოძახება, რასაც მისი წვდომა უშვებს"
 "call only: {commands}" = "მხოლოდ გამოძახება: {commands}"
 "can edit the document" = "შეუძლია დოკუმენტის რედაქტირება"
 "can enable its libraries: {libraries}" = "შეუძლია ჩართოს თავისი ბიბლიოთეკები: {libraries}"

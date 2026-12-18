@@ -1666,7 +1666,6 @@ status = "draft — needs native review"
 "and {n} more" = { other = "และอีก {n} รายการ" }
 "bleed marks" = "เครื่องหมายตัดตก"
 "by {author}" = "โดย {author}"
-"call any command its access allows" = "เรียกใช้คำสั่งใดก็ได้ที่สิทธิ์อนุญาต"
 "call only: {commands}" = "เรียกใช้ได้เฉพาะ: {commands}"
 "can edit the document" = "แก้ไขเอกสารได้"
 "conditional prototype actions nested too deeply were skipped" = "ข้ามการกระทำโปรโตไทป์แบบมีเงื่อนไขที่ซ้อนลึกเกินไป"

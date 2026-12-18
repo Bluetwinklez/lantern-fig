@@ -111,7 +111,7 @@ fn a_run_reads_the_selection_and_its_edits_are_one_undo_step() {
         ("shape.rectangle", json!({"x": 50, "y": 0, "width": 20, "height": 20})),
         ("node.get", json!({"id": a})),
     ];
-    install(&mut s, manifest("org.test.tidy", "write", &[]), &script(&calls, OnRefusal::Fail, ""));
+    install(&mut s, manifest("org.test.tidy", "write", &["object.rename", "shape.rectangle", "node.get"]), &script(&calls, OnRefusal::Fail, ""));
     let (layers, undo) = (layer_count(&s), undo_len(&s));
     let out = ex(&mut s, "plugin.run", json!({"id": "org.test.tidy"}));
     assert_eq!(out["output"], json!([a.0]), "the plugin read the selection");
@@ -152,6 +152,29 @@ fn read_only_plugins_and_allowlists_are_enforced() {
     let e = run_err(&mut s, "org.test.narrow");
     assert!(e.contains("asked permission for"), "{e}");
     assert_eq!(node(&s, a).name, "Rectangle");
+}
+
+#[test]
+fn empty_or_missing_command_lists_allow_reads_but_no_edits() {
+    let mut s = Session::new();
+    let a = rect(&mut s, 0.0);
+    let before = (layer_count(&s), undo_len(&s));
+    let calls = [
+        ("node.get", json!({"id": a})),
+        ("shape.rectangle", json!({"x": 20, "y": 0, "width": 10, "height": 10})),
+    ];
+    for missing in [false, true] {
+        let id = "org.test.default-commands";
+        let mut m = manifest(id, "write", &[]);
+        if missing {
+            m["permissions"].as_object_mut().unwrap().remove("commands");
+        }
+        install(&mut s, m, &script(&calls, OnRefusal::Report, ""));
+        let result = ex(&mut s, "plugin.run", json!({"id": id}));
+        let why = result["output"].as_str().unwrap();
+        assert!(why.contains("shape.rectangle") && why.contains("default read-only commands"), "{why}");
+        assert_eq!((layer_count(&s), undo_len(&s)), before);
+    }
 }
 
 #[test]
@@ -209,7 +232,7 @@ fn files_dialogs_history_and_plugins_are_off_limits() {
         ("object.rename", json!({})),
     ];
     for (cmd, params) in refused {
-        install(&mut s, manifest("org.test.deny", "write", &[]), &script(&[(cmd, params.clone())], OnRefusal::Report, ""));
+        install(&mut s, manifest("org.test.deny", "write", &[cmd]), &script(&[(cmd, params.clone())], OnRefusal::Report, ""));
         let (doc, undo) = (s.ds().unwrap().doc.clone(), undo_len(&s));
         let out = ex(&mut s, "plugin.run", json!({"id": "org.test.deny"}));
         let msg = out["output"].as_str().unwrap_or_default().to_string();
@@ -239,7 +262,7 @@ fn traps_endless_loops_and_memory_hogs_roll_back() {
         ("org.test.grow", "(if (i32.eq (memory.grow (i32.const 2000)) (i32.const -1)) (then unreachable))", "crashed"),
     ];
     for (id, tail, want) in cases {
-        install(&mut s, manifest(id, "write", &[]), &script(&edit, OnRefusal::Fail, tail));
+        install(&mut s, manifest(id, "write", &["shape.rectangle", "object.rename"]), &script(&edit, OnRefusal::Fail, tail));
         let (layers, undo, sel) = (layer_count(&s), undo_len(&s), s.selection());
         let started = web_time::Instant::now();
         let e = run_err(&mut s, id);
@@ -263,7 +286,7 @@ fn exceeding_a_log_limit_rolls_back_the_plugins_edits() {
     let edits = [("object.rename", json!({"name": "Half done"})), ("shape.rectangle", json!({"x": 90, "y": 0, "width": 5, "height": 5}))];
     let wasm = script(&edits, OnRefusal::Fail, "(call $log (i32.const 80000) (i32.const 8193))");
     let id = "org.test.log-limit";
-    install(&mut s, manifest(id, "write", &[]), &wasm);
+    install(&mut s, manifest(id, "write", &["object.rename", "shape.rectangle"]), &wasm);
     let ds = s.ds().unwrap();
     let (doc, page, selection, undo) = (ds.doc.clone(), ds.page, s.selection(), undo_len(&s));
     let error = run_err(&mut s, id);
@@ -372,7 +395,7 @@ fn development_plugins_load_from_a_manifest_and_reload_their_module() {
     let dir = TempDir(std::env::temp_dir().join(format!("lantern-fig-plugin-dev-{}", std::process::id())));
     std::fs::create_dir_all(&dir.0).unwrap();
     let write_module = |calls: &[(&str, Value)]| std::fs::write(dir.0.join("plugin.wasm"), script(calls, OnRefusal::Fail, "")).unwrap();
-    std::fs::write(dir.0.join("figcraft-plugin.json"), manifest("org.test.dev", "write", &[]).to_string()).unwrap();
+    std::fs::write(dir.0.join("figcraft-plugin.json"), manifest("org.test.dev", "write", &["shape.rectangle", "shape.ellipse"]).to_string()).unwrap();
     write_module(&[("shape.rectangle", json!({"x": 0, "y": 0, "width": 5, "height": 5}))]);
     let mut s = Session::new();
     // The folder or the manifest file itself.
@@ -414,7 +437,7 @@ fn a_full_undo_history_keeps_its_steps_and_tampered_manifests_are_refused() {
     }
     assert_eq!(undo_len(&s), 3);
     let edits: Vec<(&str, Value)> = (0..5).map(|i| ("shape.ellipse", json!({"x": i * 10, "y": 50, "width": 5, "height": 5}))).collect();
-    install(&mut s, manifest("org.test.many", "write", &[]), &script(&edits, OnRefusal::Fail, ""));
+    install(&mut s, manifest("org.test.many", "write", &["shape.ellipse"]), &script(&edits, OnRefusal::Fail, ""));
     let oldest = s.ds().unwrap().history.undo[1].doc.clone();
     ex(&mut s, "plugin.run", json!({"id": "org.test.many"}));
     let undo = &s.ds().unwrap().history.undo;
@@ -422,7 +445,7 @@ fn a_full_undo_history_keeps_its_steps_and_tampered_manifests_are_refused() {
     assert!(std::sync::Arc::ptr_eq(&undo[0].doc, &oldest));
     assert!(s.ds().unwrap().doc.contains(first));
     // A failing run leaves the history alone.
-    install(&mut s, manifest("org.test.fail", "write", &[]), &script(&edits, OnRefusal::Fail, "unreachable"));
+    install(&mut s, manifest("org.test.fail", "write", &["shape.ellipse"]), &script(&edits, OnRefusal::Fail, "unreachable"));
     let before: Vec<_> = s.ds().unwrap().history.undo.iter().map(|e| e.doc.clone()).collect();
     run_err(&mut s, "org.test.fail");
     let after = &s.ds().unwrap().history.undo;

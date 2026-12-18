@@ -1571,7 +1571,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "e mais {n}", other = "e mais {n}" }
 "bleed marks" = "marcas de sangria"
 "by {author}" = "por {author}"
-"call any command its access allows" = "chamar qualquer comando que seu acesso permita"
 "call only: {commands}" = "chamar apenas: {commands}"
 "can edit the document" = "pode editar o documento"
 "can save files" = "pode salvar arquivos"

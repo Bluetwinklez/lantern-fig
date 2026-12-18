@@ -1636,7 +1636,6 @@ status = "draft — needs native review"
 "and {n} more" = { one = "a {n} další", few = "a {n} další", other = "a {n} dalších" }
 "bleed marks" = "značky spadávky"
 "by {author}" = "autor: {author}"
-"call any command its access allows" = "volat libovolný příkaz povolený jeho oprávněními"
 "call only: {commands}" = "volat pouze: {commands}"
 "can edit the document" = "může upravovat dokument"
 "can save files" = "může ukládat soubory"

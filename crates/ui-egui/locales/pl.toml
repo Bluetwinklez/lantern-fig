@@ -1687,7 +1687,6 @@ name = "Polski"
 "and {n} more" = { one = "i jeszcze {n}", few = "i jeszcze {n}", many = "i jeszcze {n}", other = "i jeszcze {n}" }
 "bleed marks" = "znaczniki spadu"
 "by {author}" = "autor: {author}"
-"call any command its access allows" = "wywołaj dowolne polecenie, na które zezwala dostęp"
 "call only: {commands}" = "wywołaj tylko: {commands}"
 "can edit the document" = "może edytować dokument"
 "can save files" = "może zapisywać pliki"

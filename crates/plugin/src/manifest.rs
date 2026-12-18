@@ -93,8 +93,8 @@ pub struct Permissions {
     /// `read`: commands that leave the document as it is; `write`: edits too.
     #[serde(default)]
     pub access: Access,
-    /// The commands the plugin may call: exact ids or prefixes ending in `*` (`node.*`). Empty: any
-    /// command its access allows.
+    /// The commands requested from the host: exact ids or prefixes ending in `*` (`node.*`).
+    /// Omitted or empty uses the host's default read-only commands, even with write access.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
     /// API 4: the plugin may hand the host a file to save. The host asks the user where; the plugin
@@ -103,7 +103,7 @@ pub struct Permissions {
     pub save_file: bool,
     /// API 8: libraries the plugin ships, by file name in its `assets` folder (`.figcraft` files),
     /// which it may enable in the open file with `library.add` (allowed by this list even when
-    /// `commands` leaves it out; needs `write` access). No other library, and no path.
+    /// a nonempty `commands` list leaves it out; needs `write` access). No other library, and no path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub libraries: Vec<String>,
     /// API 9: the web hosts the plugin may read from with `http_request` (HTTPS only, through
@@ -184,13 +184,12 @@ impl Network {
 }
 
 impl Permissions {
-    /// Whether the allowlist admits `command`.
+    /// Whether an explicit command pattern matches. The host handles the empty-list default.
     pub fn allows(&self, command: &str) -> bool {
-        self.commands.is_empty()
-            || self.commands.iter().any(|p| match p.strip_suffix('*') {
-                Some(prefix) => command.starts_with(prefix),
-                None => p == command,
-            })
+        self.commands.iter().any(|p| match p.strip_suffix('*') {
+            Some(prefix) => command.starts_with(prefix),
+            None => p == command,
+        })
     }
 }
 

@@ -1626,7 +1626,6 @@ name = "Türkçe"
 "and {n} more" = { other = "ve {n} tane daha" }
 "bleed marks" = "taşma payı işaretleri"
 "by {author}" = "yazan: {author}"
-"call any command its access allows" = "erişiminin izin verdiği her komutu çağırmak"
 "call only: {commands}" = "yalnızca şunları çağırmak: {commands}"
 "can edit the document" = "belgeyi düzenleyebilir"
 "can save files" = "dosya kaydedebilir"

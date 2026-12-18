@@ -1890,7 +1890,6 @@ Update = "עדכון"
 "and {n} more" = { one = "ועוד {n}", other = "ועוד {n}" }
 "bleed marks" = "סימני גלישה"
 "by {author}" = "מאת {author}"
-"call any command its access allows" = "לקרוא לכל פקודה שהגישה שלו מתירה"
 "call only: {commands}" = "לקרוא רק ל: {commands}"
 "can edit the document" = "יכול לערוך את המסמך"
 "can save files" = "יכול לשמור קבצים"

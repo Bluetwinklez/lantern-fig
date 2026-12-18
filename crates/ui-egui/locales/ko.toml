@@ -1573,7 +1573,6 @@ status = "draft — needs native review"
 "and {n} more" = { other = "외 {n}개" }
 "bleed marks" = "도련 표시"
 "by {author}" = "작성자: {author}"
-"call any command its access allows" = "접근 권한이 허용하는 모든 명령 호출"
 "call only: {commands}" = "다음 명령만 호출: {commands}"
 "can edit the document" = "문서를 편집할 수 있음"
 "can save files" = "파일을 저장할 수 있음"
