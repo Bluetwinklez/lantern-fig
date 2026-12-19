@@ -609,8 +609,8 @@ fn clipboard_text(read: Result<String, arboard::Error>) -> Result<Option<String>
 
 /// Native Save as filters; other callers keep their existing combined filter.
 fn save_filters<'a>(exts: &'a [&'a str]) -> Vec<(&'static str, &'a [&'a str])> {
-    if exts == ["lfig", "fig"] {
-        vec![("Lantern Fig (.lfig)", &exts[..1]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &exts[1..])]
+    if exts == [lantern_fig_format::EXTENSION, lantern_fig_format::LEGACY_EXTENSION, "fig"] {
+        vec![("Lantern Fig", &exts[..2]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &exts[2..])]
     } else {
         vec![("File", exts)]
     }
@@ -661,7 +661,13 @@ impl Services for Desktop {
         remembering(self.last_folder.clone(), pick, false)
     }
     fn pick_save(&mut self, title: &str, name: &str, exts: &[&str]) -> DialogFuture {
-        let mut dialog = self.dialog_in_last_folder(title).set_file_name(name);
+        self.pick_save_in(title, name, exts, None)
+    }
+    fn pick_save_in(&mut self, title: &str, name: &str, exts: &[&str], folder: Option<&Path>) -> DialogFuture {
+        let mut dialog = match folder.filter(|p| lantern_fig_engine::file_access::is_dir(p)) {
+            Some(folder) => dialog(title).set_directory(folder),
+            None => self.dialog_in_last_folder(title),
+        }.set_file_name(name);
         for (label, extensions) in save_filters(exts) {
             dialog = dialog.add_filter(label, extensions);
         }
@@ -902,10 +908,10 @@ mod save_filter_tests {
 
     #[test]
     fn native_and_fig_save_filters_are_separate_with_native_first() {
-        let extensions = ["lfig", "fig"];
+        let extensions = ["lfig", "figcraft", "fig"];
         assert_eq!(
             save_filters(&extensions),
-            vec![("Lantern Fig (.lfig)", &extensions[..1]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &extensions[1..])]
+            vec![("Lantern Fig", &extensions[..2]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &extensions[2..])]
         );
     }
 

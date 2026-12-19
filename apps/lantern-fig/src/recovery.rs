@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Recovery copies, so a crash, a forced quit or a power cut loses at most a few seconds of work.
 //!
-//! While the app runs, each document with unsaved changes is copied to `Recovery/<pid>/<uid>.figcraft`
+//! While the app runs, each document with unsaved changes is copied to `Recovery/<pid>/<uid>.lfig`
 //! in the config folder, in the background, at most every [`INTERVAL`] seconds, and the copy goes
 //! after the second successful disk save since it first needed a copy, or when the document is
 //! closed. A reverted edit can also make its copy unnecessary. The app holds a lock on its folder.
@@ -31,6 +31,7 @@ use std::thread::JoinHandle;
 
 use lantern_fig_engine::branches::{needs_copy, recovery_copy, stamp};
 use lantern_fig_engine::Session;
+use lantern_fig_format::{EXTENSION, LEGACY_EXTENSION, RecoveryOrigin, is_native_extension};
 use serde_json::json;
 
 /// Seconds between copies of a document that keeps changing.
@@ -277,7 +278,7 @@ impl Recovery {
         for (uid, w) in self.written.extract_if(|uid, w| {
             s.docs.iter().find(|d| d.uid == *uid).is_none_or(|d| !needs_copy(s, d) && d.disk_saves() != w.disk_saves_at_start + 1)
         }) {
-            let path = self.dir.join(format!("{uid}.figcraft"));
+            let path = self.dir.join(format!("{uid}.{EXTENSION}"));
             let note = path.with_extension(ONLINE);
             Self::cancel_in_flight(&mut self.stale, uid, w, path, note, wait);
         }
@@ -287,7 +288,7 @@ impl Recovery {
     pub fn write(&mut self, s: &Session, wait: bool) {
         self.clean_up(s, wait);
         for d in s.docs.iter().filter(|d| needs_copy(s, d)) {
-            let path = self.dir.join(format!("{}.figcraft", d.uid));
+            let path = self.dir.join(format!("{}.{EXTENSION}", d.uid));
             let note = path.with_extension(ONLINE);
             // A dropped copy's cleanup would remove the new copy: it ends first.
             if let Some(k) = self.stale.iter().position(|(uid, _)| *uid == d.uid) {
@@ -310,6 +311,11 @@ impl Recovery {
             }
             let (doc, versions, branches) = recovery_copy(s, d);
             let carried = d.carried().clone();
+            let origin = d.path.as_ref().and_then(|path| {
+                let images_missing = d.images_lost_saving_to(path).unwrap_or_default();
+                let path = std::path::absolute(path).ok()?.into_os_string().into_string().ok()?;
+                Some(RecoveryOrigin { path, images_missing })
+            }).or_else(|| d.recovery_origin.clone());
             // Which online file it is and what of the server's this very copy has (a line each:
             // the server, the file's id, then the session, client id, last change and the secret the
             // client id resumes with), while it
@@ -325,7 +331,7 @@ impl Recovery {
                     let _ = std::fs::remove_file(&note);
                     return false;
                 }
-                if let Err(e) = lantern_fig_format::save_file_private(&doc, &path, &versions, &branches, &carried) {
+                if let Err(e) = lantern_fig_format::save_file_private(&doc, &path, &versions, &branches, &carried, origin.as_ref()) {
                     log::warn!("recovery copy: {e}");
                     return false;
                 }
@@ -489,7 +495,7 @@ pub fn recover_all(root: &Path, s: &mut Session) -> Recovered {
     let mut out = Recovered::default();
     let Ok(entries) = std::fs::read_dir(root) else { return out };
     let mut open = |file: &Path, lock: Option<&Arc<File>>, s: &mut Session| {
-        if file.extension().is_none_or(|e| e != "figcraft") {
+        if !file.extension().and_then(std::ffi::OsStr::to_str).is_some_and(is_native_extension) {
             return;
         }
         // One of your online files comes back from its server, its copy kept until then.
@@ -549,7 +555,7 @@ pub fn recover_all(root: &Path, s: &mut Session) -> Recovered {
             }
         }
         // The notes go with their copies (one whose copy stays, stays with it).
-        for f in files.iter().filter(|f| f.extension().is_some_and(|e| e == ONLINE) && !f.with_extension("figcraft").exists()) {
+        for f in files.iter().filter(|f| f.extension().is_some_and(|e| e == ONLINE) && !f.with_extension(EXTENSION).exists() && !f.with_extension(LEGACY_EXTENSION).exists()) {
             let _ = std::fs::remove_file(f);
         }
         // Empty now unless a copy couldn't be read, or is kept (its lock held).

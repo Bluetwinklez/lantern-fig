@@ -697,6 +697,37 @@ fn library_links_follow_a_moved_folder() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+#[test]
+fn a_missing_legacy_library_resolves_to_its_canonical_sibling() {
+    let d = dir("renamed-library");
+    let legacy = d.join("kit.figcraft");
+    let canonical = d.join("kit.lfig");
+    let consumer = d.join("consumer.lfig");
+    let mut lib = Session::new();
+    kit(&mut lib);
+    let lid = publish_to(&mut lib, &path_str(&legacy));
+    std::fs::copy(&legacy, &canonical).unwrap();
+
+    let mut s = Session::new();
+    ex(&mut s, "file.saveAs", json!({"path": consumer}));
+    ex(&mut s, "library.add", json!({"path": legacy}));
+    ex(&mut s, "file.save", json!({}));
+    drop(s);
+
+    let mut with_both = Session::empty();
+    ex(&mut with_both, "file.open", json!({"path": consumer}));
+    assert_eq!(with_both.doc().unwrap().libraries.enabled[0].path, path_str(&legacy));
+    drop(with_both);
+    drop(lib);
+    std::fs::remove_file(&legacy).unwrap();
+
+    let mut renamed = Session::empty();
+    ex(&mut renamed, "file.open", json!({"path": consumer}));
+    assert_eq!(renamed.doc().unwrap().libraries.enabled[0].path, path_str(&canonical));
+    link_found(&mut renamed, &lid);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// A component with a layer, both carrying the identity a paste from a design app records.
 fn identified(d: &mut Document, name: &str, file: &str, main: &str, layer: &str, key: Option<&str>) -> (NodeId, NodeId) {
     let page = d.pages[0];

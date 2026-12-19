@@ -23,6 +23,12 @@ pub(crate) fn recovered_from(bytes: &[u8]) -> Result<lantern_fig_format::Loaded>
 /// Restore a copy as an unsaved document without giving it a save destination.
 pub(crate) fn recovered_document(loaded: lantern_fig_format::Loaded, path: Option<&str>) -> DocState {
     let mut doc = DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).with_carried(loaded.carried).unsaved();
+    doc.recovery_origin = loaded.recovery_origin.filter(|origin| {
+        std::path::Path::new(&origin.path).is_absolute() && lantern_docpath::is_local(&origin.path)
+    }).map(|mut origin| {
+        origin.images_missing = origin.images_missing.saturating_add(loaded.images_omitted);
+        origin
+    });
     if let Some(path) = path {
         doc = doc.with_images_left_in_file(path, loaded.images_past_budget);
     }

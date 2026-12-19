@@ -205,6 +205,7 @@ pub struct Branch {
 /// history, oldest first.
 #[derive(Debug)]
 pub struct Loaded {
+    pub recovery_origin: Option<RecoveryOrigin>,
     pub doc: Document,
     pub issues: Vec<String>,
     /// Opening repaired document content or omitted damaged data that a save would drop.
@@ -219,10 +220,23 @@ pub struct Loaded {
     pub carried: Carried,
 }
 
+/// The original destination of a local recovery snapshot and its unloaded images.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RecoveryOrigin {
+    pub path: String,
+    pub images_missing: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const RECOVERY_ORIGIN_MEMBER: &str = "recovery-origin.json";
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_RECOVERY_ORIGIN_BYTES: u64 = 256 * 1024;
+
 impl From<Document> for Loaded {
     fn from(doc: Document) -> Self {
         Self {
             doc,
+            recovery_origin: None,
             issues: Vec::new(),
             repaired: false,
             versions: Vec::new(),
@@ -711,7 +725,7 @@ fn load_archive<R: std::io::Read + std::io::Seek>(
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, repaired, versions, branches, images_past_budget, images_omitted, carried })
+    Ok(Loaded { doc, issues, repaired, versions, branches, images_past_budget, images_omitted, carried, recovery_origin: None })
 }
 
 /// A skipped archive member can depend on image data that was also skipped.
@@ -1338,8 +1352,13 @@ pub fn load_file_from(path: &std::path::Path, mut file: std::fs::File, archive_l
     // each member and never read members interleaved.
     let raw_file = file.try_clone().ok();
     let archive = lantern_zip::SeekableArchive::open(file, image_store::SEEKABLE_ARCHIVE_LIMITS).map_err(|e| FormatError::Corrupt(e.to_string()))?;
-    let z = LocalZipArchive(archive);
-    load_archive_lazy(path, z, raw_file, MAX_UNPACKED, archive_len, cache_bytes)
+    let mut z = LocalZipArchive(archive);
+    use lantern_lantern_fig_format::NativeArchive as _;
+    let recovery_origin = z.read_member(RECOVERY_ORIGIN_MEMBER, MAX_RECOVERY_ORIGIN_BYTES).ok().flatten()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let mut loaded = load_archive_lazy(path, z, raw_file, MAX_UNPACKED, archive_len, cache_bytes)?;
+    loaded.recovery_origin = recovery_origin;
+    Ok(loaded)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1492,7 +1511,7 @@ fn load_archive_lazy(
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, repaired, versions, branches, images_past_budget, images_omitted, carried })
+    Ok(Loaded { doc, issues, repaired, versions, branches, images_past_budget, images_omitted, carried, recovery_origin: None })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

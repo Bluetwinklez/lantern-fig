@@ -756,6 +756,22 @@ pub fn relate_links(doc: &mut Document, doc_path: &str) {
     }
 }
 
+/// The canonical sibling of a missing local legacy library, if it can be read.
+fn renamed_library(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use crate::file_access::{Access, allow, metadata};
+    use lantern_fig_format::{EXTENSION, LEGACY_EXTENSION};
+    let ext = path.extension()?.to_str()?;
+    if !ext.eq_ignore_ascii_case(LEGACY_EXTENSION) || !lantern_docpath::is_local(path.to_str()?) {
+        return None;
+    }
+    let checked = allow(path, Access::Read).ok()?;
+    if !std::fs::symlink_metadata(checked).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return None;
+    }
+    let sibling = path.with_extension(EXTENSION);
+    metadata(&sibling).is_ok_and(|m| m.is_file()).then_some(sibling)
+}
+
 /// After opening the document at `doc_path`: library file links go by its folder. A library
 /// found at its [relative](LibraryLink::relative) place (files saved before #2794) is followed (the
 /// folder was moved or cloned), and a relative `path` is taken from the document's folder, not the
@@ -773,15 +789,22 @@ pub fn resolve_links(doc: &mut Document, doc_path: &str) {
         }
         let moved = Some(l.relative.as_str()).filter(|r| !r.is_empty()).map(|r| lexical(&folder.join(r)));
         // Only a place on this computer is looked at (see `Session::fetch_library`).
-        if let Some(p) =
-            moved.filter(|p| p.to_str().is_some_and(lantern_docpath::is_local) && crate::file_access::metadata(p).is_ok_and(|m| m.is_file()))
-        {
+        if let Some(p) = moved.and_then(|p| {
+            if p.to_str().is_some_and(lantern_docpath::is_local) && crate::file_access::metadata(&p).is_ok_and(|m| m.is_file()) {
+                Some(p)
+            } else {
+                renamed_library(&p)
+            }
+        }) {
             l.path = p.to_string_lossy().into_owned();
         } else if !l.path.is_empty()
             && std::path::Path::new(&l.path).is_relative()
             && let Some(p) = lexical(&folder.join(&l.path)).to_str().filter(|p| lantern_docpath::is_local(p))
         {
             l.path = p.to_string();
+        }
+        if let Some(p) = renamed_library(std::path::Path::new(&l.path)) {
+            l.path = p.to_string_lossy().into_owned();
         }
         // Written again on each save, from `path`.
         l.relative.clear();

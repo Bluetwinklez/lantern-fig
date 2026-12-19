@@ -76,6 +76,10 @@ pub struct DocState {
     pub history: History,
     pub(crate) saved_doc: Arc<Document>,
     pub path: Option<String>,
+    /// A Save As suggestion and overwrite guard for a recovered local file.
+    pub recovery_origin: Option<lantern_fig_format::RecoveryOrigin>,
+    /// The native filename supplied when opening from bytes, for browser Save.
+    pub(crate) picked_native_name: Option<String>,
     pub revision: u64,
     pub view: ViewState,
     pub interaction: Option<Interaction>,
@@ -180,6 +184,8 @@ impl DocState {
             page,
             history: History { limit: 1000, ..Default::default() },
             path,
+            recovery_origin: None,
+            picked_native_name: None,
             revision: 1,
             view: ViewState::default(),
             interaction: None,
@@ -226,6 +232,7 @@ impl DocState {
     /// The tab's file was saved; any failed refresh is obsolete.
     pub(crate) fn note_disk_save(&mut self, stamp: Option<library::Stamp>) {
         self.repaired_file = false;
+        self.recovery_origin = None;
         self.on_disk = stamp;
         self.refresh_failure = None;
         self.disk_saves += 1;
@@ -238,6 +245,11 @@ impl DocState {
 
     pub fn images_lost_saving_to(&self, path: &str) -> Option<usize> {
         self.images_left_in_file.as_ref().filter(|(file, _)| file_access::same_file(file, path)).map(|(_, count)| *count)
+            .or_else(|| {
+                self.recovery_origin.as_ref()
+                    .filter(|origin| origin.images_missing > 0 && file_access::same_file(&origin.path, path))
+                    .map(|origin| origin.images_missing)
+            })
     }
 
     /// Whether auto-save is paused until an explicit disk save succeeds.

@@ -262,7 +262,8 @@ fn save_to(s: &mut Session, path: Option<String>, p: &Value) -> Result<Value> {
         let ds = s.docs.get(i).ok_or(EngineError::NoDocument)?;
         let bytes = FileSnapshot::of(ds).encode()?;
         // The download can still be refused: the caller marks the file saved once it was delivered.
-        let name = format!("{}.{}", ds.doc.name, lantern_fig_format::EXTENSION);
+        let name = ds.picked_native_name.clone().filter(|_| !boolean(p, "newName").unwrap_or(false))
+            .unwrap_or_else(|| format!("{}.{}", ds.doc.name, lantern_fig_format::EXTENSION));
         let out = json!({"name": name, "bytes": bytes.len(), "data": base64::engine::general_purpose::STANDARD.encode(&bytes)});
         return Ok(with_font_warning(&ds.doc, out));
     };

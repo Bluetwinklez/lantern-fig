@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lantern_fig_doc::{Document, ImageData, ImageLoader};
 
-use crate::{Branch, Carried, FormatError, Version, io_err, version_store};
+use crate::{Branch, Carried, FormatError, RecoveryOrigin, Version, io_err, version_store};
 
 static STREAM_STAGING: AtomicU64 = AtomicU64::new(0);
 
@@ -191,7 +191,7 @@ pub fn save_file_carrying_resolved<Held>(
     create_only: bool,
     before_replace: impl FnOnce() -> Result<Held, FormatError>,
 ) -> Result<u64, FormatError> {
-    save_file_inner(doc, path, thumbnail_png, (versions, branches, carried), extra_stores, before_replace, false, create_only)
+    save_file_inner(doc, path, thumbnail_png, (versions, branches, carried), extra_stores, before_replace, false, create_only, None)
 }
 
 /// Stream a recovery archive with owner-only access on Unix from the first byte.
@@ -201,9 +201,10 @@ pub fn save_file_private(
     versions: &[Version],
     branches: &[Branch],
     carried: &Carried,
+    origin: Option<&RecoveryOrigin>,
 ) -> Result<u64, FormatError> {
     let destination = crate::resolve_save_destination(path).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
-    save_file_inner(doc, &destination, None, (versions, branches, carried), &[], || Ok(()), true, false)
+    save_file_inner(doc, &destination, None, (versions, branches, carried), &[], || Ok(()), true, false, origin)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -216,6 +217,7 @@ fn save_file_inner<Held>(
     before_replace: impl FnOnce() -> Result<Held, FormatError>,
     private: bool,
     create_only: bool,
+    origin: Option<&RecoveryOrigin>,
 ) -> Result<u64, FormatError> {
     let (tmp, file) = create_staging(path, private).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
     let write_result = (|| -> Result<u64, FormatError> {
@@ -225,6 +227,13 @@ fn save_file_inner<Held>(
         }
         let mut z = zip::ZipWriter::new(BufWriter::with_capacity(256 * 1024, file));
         version_store::write_archive(&mut z, doc, thumbnail_png, versions, branches, carried)?;
+        if let Some(origin) = origin {
+            let bytes = serde_json::to_vec(origin).map_err(|e| FormatError::Corrupt(e.to_string()))?;
+            if bytes.len() as u64 > crate::MAX_RECOVERY_ORIGIN_BYTES {
+                return Err(FormatError::Corrupt("recovery origin is too large".into()));
+            }
+            version_store::write_deflated_bytes(&mut z, crate::RECOVERY_ORIGIN_MEMBER, &bytes)?;
+        }
         let mut buf = z.finish().map_err(io_err)?;
         buf.flush().map_err(io_err)?;
         let file = buf.into_inner().map_err(|e| io_err(e.into_error()))?;

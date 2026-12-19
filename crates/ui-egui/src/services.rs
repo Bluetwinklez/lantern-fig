@@ -22,6 +22,10 @@ pub trait Services {
     fn pick_save(&mut self, _title: &str, _name: &str, _exts: &[&str]) -> DialogFuture {
         Box::pin(std::future::ready(None))
     }
+    /// Pick a save path, starting in the supplied folder when supported.
+    fn pick_save_in(&mut self, title: &str, name: &str, exts: &[&str], _folder: Option<&std::path::Path>) -> DialogFuture {
+        self.pick_save(title, name, exts)
+    }
     /// The platform saves files by handing them over as downloads (the browser), not through
     /// save dialogs.
     fn downloads(&self) -> bool {

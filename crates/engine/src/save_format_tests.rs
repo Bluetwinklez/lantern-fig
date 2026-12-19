@@ -95,6 +95,18 @@ fn legacy_native_file_saves_as_lfig_and_round_trips() {
 }
 
 #[test]
+fn download_keeps_the_name_of_a_picked_legacy_file() {
+    let mut s = Session::empty();
+    let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, include_bytes!("../../../examples/glass-and-vectors.figcraft"));
+    s.execute("file.open", &json!({"name": "Picked.FIGCRAFT", "data": data})).unwrap();
+
+    let saved = s.execute("file.saveAs", &json!({"data": true})).unwrap();
+    assert_eq!(saved["name"], "Picked.FIGCRAFT");
+    let save_as = s.execute("file.saveAs", &json!({"data": true, "newName": true})).unwrap();
+    assert_eq!(save_as["name"], "Glass and vectors.lfig");
+}
+
+#[test]
 fn saving_a_json_document_uses_save_as_and_leaves_the_source_parseable() {
     let mut files = SaveFiles::new();
     let source = files.path("design.JSON");

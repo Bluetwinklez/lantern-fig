@@ -359,7 +359,10 @@ fn prepare_open_data(data: &str, p: &Value, variables: Option<&Value>) -> Result
         load_with(&bytes, &name, variables, &lantern_fig_format::rest::no_images, boolean(p, "higherFigLimits").unwrap_or(false))?;
     let warnings = rest || matches!(ext(&name).as_str(), "svg" | "penpot");
     let result = open_result(&loaded, warnings, retryable);
-    let doc = DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).with_carried(loaded.carried);
+    let mut doc = DocState::new(loaded.doc, None).with_versions(loaded.versions).with_branches(loaded.branches).with_carried(loaded.carried);
+    if !rest && lantern_fig_format::is_native_extension(&ext(&name)) {
+        doc.picked_native_name = std::path::Path::new(&name).file_name().and_then(std::ffi::OsStr::to_str).map(str::to_owned);
+    }
     Ok(PreparedOpen { doc, path: None, message: None, result })
 }
 

@@ -8,39 +8,54 @@ use super::{AUTO_SAVE_RETRY_SECS, AUTO_SAVE_SECS};
 use crate::{Delivery, PendingRepairSave, PendingSaveConflict};
 use lantern_fig_engine::cmd::file::FileSnapshot;
 use lantern_fig_engine::file_access::{self, Roots};
+use lantern_fig_format::{EXTENSION, LEGACY_EXTENSION, is_native_extension};
 
 impl FigApp {
     pub fn save_as_dialog(&mut self) {
         if self.services.downloads() {
-            self.save_download(None);
+            self.save_download(None, true);
             return;
         }
-        let Ok(name) = self.session.doc().map(|d| d.name.clone()) else { return };
+        let Ok(doc) = self.session.doc() else { return };
+        let original = self.session.docs.get(lantern_fig_engine::branches::file_tab(&self.session))
+            .and_then(|ds| ds.recovery_origin.as_ref())
+            .map(|origin| Path::new(&origin.path))
+            .filter(|path| path.extension().and_then(OsStr::to_str).is_some_and(is_native_extension));
+        let name = original.and_then(Path::file_name).and_then(OsStr::to_str).map_or_else(
+            || format!("{}.{EXTENSION}", doc.name),
+            str::to_owned,
+        );
+        let folder = original.and_then(Path::parent).map(Path::to_path_buf);
+        let exts = [EXTENSION, LEGACY_EXTENSION, "fig"];
         let roots = file_access::current();
-        self.pick_save(i18n::tr("Save as"), &format!("{name}.lfig"), &["lfig", "fig"], move |app, mut p| {
-            if p.extension().is_none_or(OsStr::is_empty) {
-                if !p.set_extension("lfig") {
-                    app.toast(i18n::tr("Use the .lfig or .fig extension."));
+        self.start_dialog(
+            |services| services.pick_save_in(i18n::tr("Save as"), &name, &exts, folder.as_deref()),
+            true,
+            move |app, mut p| {
+                if p.extension().is_none_or(OsStr::is_empty) {
+                    if !p.set_extension(EXTENSION) {
+                        app.toast(i18n::tr("Use the .lfig, .figcraft, or .fig extension."));
+                        return;
+                    }
+                    // This name wasn't confirmed by the system dialog: don't replace an existing file.
+                    match p.try_exists() {
+                        Ok(false) => {}
+                        Ok(true) => {
+                            app.toast(i18n::tr("A .lfig file with this name already exists. Choose its full name to confirm replacement."));
+                            return;
+                        }
+                        Err(e) => {
+                            app.toast(e.to_string());
+                            return;
+                        }
+                    }
+                } else if !p.extension().and_then(OsStr::to_str).is_some_and(|e| is_native_extension(e) || e.eq_ignore_ascii_case("fig")) {
+                    app.toast(i18n::tr("Use the .lfig, .figcraft, or .fig extension."));
                     return;
                 }
-                // This name wasn't confirmed by the system dialog: don't replace an existing file.
-                match p.try_exists() {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        app.toast(i18n::tr("A .lfig file with this name already exists. Choose its full name to confirm replacement."));
-                        return;
-                    }
-                    Err(e) => {
-                        app.toast(e.to_string());
-                        return;
-                    }
-                }
-            } else if !p.extension().and_then(OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("lfig") || e.eq_ignore_ascii_case("fig")) {
-                app.toast(i18n::tr("Use the .lfig or .fig extension."));
-                return;
-            }
-            file_access::confined(roots.as_ref(), || app.save_to_picked_path(p.to_string_lossy().into_owned()));
-        });
+                file_access::confined(roots.as_ref(), || app.save_to_picked_path(p.to_string_lossy().into_owned()));
+            },
+        );
     }
 
     pub(crate) fn offer_conflict_save_as(&mut self, uid: u64, roots: Option<Arc<Roots>>) {
@@ -96,10 +111,10 @@ impl FigApp {
     }
 
     /// Save by handing the file over as a download. `keep`: the name a Save of a host-opened
-    /// document keeps; `None` is a Save As, under the document's own name. A host that confirms
+    /// document keeps. `new_name` uses the document's own name for Save As. A host that confirms
     /// what it stores leaves the file unsaved until it answers ([`Delivery::Pending`]).
-    fn save_download(&mut self, keep: Option<&str>) {
-        let Some(r) = self.run("file.saveAs", json!({"data": true})) else { return };
+    fn save_download(&mut self, keep: Option<&str>, new_name: bool) {
+        let Some(r) = self.run("file.saveAs", json!({"data": true, "newName": new_name})) else { return };
         let name = keep.unwrap_or_else(|| r["name"].as_str().unwrap_or_default()).to_string();
         match self.deliver_document(&name, &r) {
             Delivery::Saved => {
@@ -243,7 +258,9 @@ impl FigApp {
             }
         } else if let Some(name) = self.services.host_file().filter(|n| is_document_file(n)) {
             // A host-opened document is saved as the file the host gave: the host updates that file.
-            self.save_download(Some(&name));
+            self.save_download(Some(&name), false);
+        } else if self.services.downloads() {
+            self.save_download(None, false);
         } else {
             self.save_as_dialog();
         }
@@ -265,7 +282,7 @@ impl FigApp {
         let exts: &[&str] = if place {
             &["png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif"]
         } else {
-            &["penpot", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif", "lfig", "figcraft", "fig", "jam", "sketch", "xd"]
+            &["penpot", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif", EXTENSION, LEGACY_EXTENSION, "fig", "jam", "sketch", "xd"]
         };
         // Camera raw files place as the image they develop to; videos as a layer with a video fill.
         let exts: Vec<&str> =

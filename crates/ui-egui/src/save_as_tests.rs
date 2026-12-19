@@ -79,11 +79,11 @@ fn expected_picker() -> Vec<(String, String, Vec<String>)> {
 
 /// The Save as picker suggesting `name` with the native extension.
 fn picker_named(name: &str) -> Vec<(String, String, Vec<String>)> {
-    vec![("Save as".into(), format!("{name}.lfig"), vec!["lfig".into(), "fig".into()])]
+    vec![("Save as".into(), format!("{name}.lfig"), vec!["lfig".into(), "figcraft".into(), "fig".into()])]
 }
 
 #[test]
-fn save_as_menu_and_first_save_open_the_platform_picker_directly_with_both_extensions() {
+fn save_as_menu_and_first_save_open_the_platform_picker_directly_with_supported_extensions() {
     for action in ["direct", "menu", "first"] {
         let (mut app, picks) = app(None);
         let before = app.session.doc().unwrap().clone();
@@ -103,6 +103,22 @@ fn save_as_menu_and_first_save_open_the_platform_picker_directly_with_both_exten
 }
 
 #[test]
+fn save_of_a_recovered_document_suggests_its_original_legacy_filename() {
+    let temp = Temp::new();
+    let (mut app, picks) = app(None);
+    let original = temp.path("Original.FIGCRAFT");
+    app.session.ds_mut().unwrap().recovery_origin = Some(lantern_fig_format::RecoveryOrigin {
+        path: original.to_string_lossy().into_owned(),
+        images_missing: 0,
+    });
+
+    app.save();
+    app.poll_dialog(&egui::Context::default());
+    assert_eq!(picks.lock().unwrap()[0].1, "Original.FIGCRAFT");
+    assert!(app.session.ds().unwrap().path.is_none());
+}
+
+#[test]
 fn a_pathless_engine_request_uses_the_same_platform_picker() {
     let (mut app, picks) = app(None);
     let before = app.session.doc().unwrap().clone();
@@ -117,7 +133,12 @@ fn a_pathless_engine_request_uses_the_same_platform_picker() {
 #[test]
 fn native_paths_and_an_extensionless_default_save_native_files_and_show_the_written_name() {
     let temp = Temp::new();
-    for (chosen, written) in [("native", "native.lfig"), ("saved.lfig", "saved.lfig"), ("upper.LFIG", "upper.LFIG")] {
+    for (chosen, written) in [
+        ("native", "native.lfig"),
+        ("saved.lfig", "saved.lfig"),
+        ("upper.LFIG", "upper.LFIG"),
+        ("legacy.FIGCRAFT", "legacy.FIGCRAFT"),
+    ] {
         let (mut app, picks) = app(Some(temp.path(chosen)));
         app.save_as_dialog();
         app.poll_dialog(&egui::Context::default());
@@ -206,7 +227,7 @@ fn unsupported_extensions_are_rejected_without_overwriting_the_chosen_file() {
         assert_eq!(app.session.doc().unwrap(), &before);
         assert!(app.session.ds().unwrap().path.is_none());
         assert!(app.session.ds().unwrap().is_dirty());
-        assert_eq!(toast(&app), "Use the .lfig or .fig extension.");
+        assert_eq!(toast(&app), "Use the .lfig, .figcraft, or .fig extension.");
     }
 }
 
@@ -332,7 +353,7 @@ fn an_empty_destination_is_rejected_without_writing_or_changing_save_state() {
     assert_eq!(app.session.doc().unwrap(), &before);
     assert!(app.session.ds().unwrap().path.is_none());
     assert!(app.session.ds().unwrap().is_dirty());
-    assert_eq!(toast(&app), "Use the .lfig or .fig extension.");
+    assert_eq!(toast(&app), "Use the .lfig, .figcraft, or .fig extension.");
 }
 
 #[test]

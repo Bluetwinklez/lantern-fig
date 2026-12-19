@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use lantern_fig_engine::Session;
+use lantern_fig_format::EXTENSION;
 use lantern_fig_engine::doc::{ImageData, ImageLoader};
 use serde_json::json;
 
@@ -27,7 +28,7 @@ fn a_failed_recovery_write_sets_a_warning_until_reported() {
     let root = root("write-warning");
     let s = edited();
     let mut r = Recovery::start(&root).unwrap();
-    let blocked = root.join(std::process::id().to_string()).join(format!("{}.figcraft", s.docs[0].uid));
+    let blocked = root.join(std::process::id().to_string()).join(format!("{}.{EXTENSION}", s.docs[0].uid));
     std::fs::create_dir(&blocked).unwrap();
 
     r.write(&s, true);
@@ -71,7 +72,7 @@ fn copies_follow_saves_and_a_normal_quit_leaves_nothing() {
     r.write(&s, true);
     let dir = std::fs::read_dir(&root).unwrap().flatten().next().unwrap().path();
     let copies =
-        |d: &std::path::Path| std::fs::read_dir(d).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "figcraft")).count();
+        |d: &std::path::Path| std::fs::read_dir(d).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == EXTENSION)).count();
     assert_eq!(copies(&dir), 1);
     // Saved: the copy goes.
     s.ds_mut().unwrap().mark_saved();
@@ -100,7 +101,7 @@ fn crashed(s: &Session, root: &std::path::Path) -> std::path::PathBuf {
 }
 
 fn copies_in(d: &std::path::Path) -> usize {
-    std::fs::read_dir(d).map_or(0, |d| d.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "figcraft")).count())
+    std::fs::read_dir(d).map_or(0, |d| d.flatten().filter(|f| f.path().extension().is_some_and(|e| e == EXTENSION)).count())
 }
 
 #[test]
@@ -259,7 +260,7 @@ fn recovery_archive_grows_on_disk_while_an_image_is_still_streaming() {
     recovery.write(&session, true);
     let staged = probe.staged_bytes.load(Ordering::Relaxed);
     assert!((IMAGE_BYTES / 4..IMAGE_BYTES).contains(&staged), "staged bytes halfway through the image: {staged}");
-    let path = dir.join(format!("{}.figcraft", session.docs[0].uid));
+    let path = dir.join(format!("{}.{EXTENSION}", session.docs[0].uid));
     assert!(std::fs::metadata(&path).unwrap().len() > IMAGE_BYTES);
     #[cfg(unix)]
     {
@@ -279,7 +280,7 @@ fn a_recovered_copy_stays_while_its_replacement_cant_be_written() {
     let left = crashed(&edited(), &root);
     let (next, mut r) = restart(&root);
     // Something is in the way of this run's copy: writing it fails.
-    let mine = root.join(std::process::id().to_string()).join(format!("{}.figcraft", next.docs[0].uid));
+    let mine = root.join(std::process::id().to_string()).join(format!("{}.{EXTENSION}", next.docs[0].uid));
     std::fs::create_dir_all(&mine).unwrap();
     r.write(&next, true);
     r.tick(&next, 100.0);
@@ -411,6 +412,36 @@ fn crash_and_recover(r: Recovery, root: &std::path::Path) -> Session {
 }
 
 #[test]
+fn recovery_preserves_the_original_path_and_blocks_overwriting_with_missing_images() {
+    let recovery_root = root("origin");
+    let original_dir = root("original");
+    std::fs::create_dir(&original_dir).unwrap();
+    let original = original_dir.join("Original.figcraft");
+    let mut s = edited();
+    s.execute("file.saveAs", &json!({"path": original})).unwrap();
+    let original_bytes = std::fs::read(&original).unwrap();
+    let tab = s.docs.remove(0).with_images_left_in_file(original.to_str().unwrap(), 2);
+    s.docs.push(tab);
+    s.execute("shape.rectangle", &json!({"x": 20, "y": 0, "width": 10, "height": 10})).unwrap();
+
+    let mut r = Recovery::start(&recovery_root).unwrap();
+    r.write(&s, true);
+    let copy = recovery_root.join(std::process::id().to_string()).join(format!("{}.{EXTENSION}", s.docs[0].uid));
+    assert!(copy.is_file(), "new recovery archives use the canonical extension");
+    let mut next = crash_and_recover(r, &recovery_root);
+    let ds = next.ds().unwrap();
+    assert!(ds.path.is_none());
+    assert!(ds.is_dirty());
+    assert_eq!(ds.recovery_origin.as_ref().unwrap().path, original.to_str().unwrap());
+    assert_eq!(rectangles(&ds.doc), 2);
+    let err = next.execute("file.saveAs", &json!({"path": original, "overwrite": true})).unwrap_err();
+    assert!(err.to_string().contains("2 of its images"), "{err}");
+    assert_eq!(std::fs::read(&original).unwrap(), original_bytes);
+    let _ = std::fs::remove_dir_all(&recovery_root);
+    let _ = std::fs::remove_dir_all(&original_dir);
+}
+
+#[test]
 fn copies_keep_the_version_history_and_branches() {
     // #185: a copy has what a save would write, the latest edits on a branch tab included.
     let root = root("history");
@@ -430,7 +461,7 @@ fn copies_keep_the_version_history_and_branches() {
 /// The one copy under `root` (the run's folder), read back.
 fn copy(root: &std::path::Path) -> lantern_fig_format::Loaded {
     let dir = std::fs::read_dir(root).unwrap().flatten().next().unwrap().path();
-    let file = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|f| f.extension().is_some_and(|e| e == "figcraft")).unwrap();
+    let file = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()).find(|f| f.extension().is_some_and(|e| e == EXTENSION)).unwrap();
     lantern_fig_format::load_bytes_with_versions(&std::fs::read(file).unwrap()).unwrap()
 }
 
@@ -476,7 +507,7 @@ fn saving_or_closing_waits_for_a_slow_write_so_the_copy_does_not_come_back() {
     let mut r = Recovery::start(&root).unwrap();
     let dir = std::fs::read_dir(&root).unwrap().flatten().next().unwrap().path();
     let uid = s.docs[0].uid;
-    let copy = dir.join(format!("{uid}.figcraft"));
+    let copy = dir.join(format!("{uid}.{EXTENSION}"));
     r.hold(uid, 1, slow_write(copy.clone()));
     s.ds_mut().unwrap().mark_saved();
     r.write(&s, false);
@@ -485,7 +516,7 @@ fn saving_or_closing_waits_for_a_slow_write_so_the_copy_does_not_come_back() {
     // Closed: the same.
     let s = edited();
     let uid = s.docs[0].uid;
-    let copy = dir.join(format!("{uid}.figcraft"));
+    let copy = dir.join(format!("{uid}.{EXTENSION}"));
     r.hold(uid, 1, slow_write(copy.clone()));
     r.write(&Session::empty(), false);
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -502,7 +533,7 @@ fn quitting_without_asking_ends_a_closed_documents_cleanup_first() {
     let mut r = Recovery::start(&root).unwrap();
     let dir = std::fs::read_dir(&root).unwrap().flatten().next().unwrap().path();
     let closed = s.docs[0].uid + 1000;
-    let copy = dir.join(format!("{closed}.figcraft"));
+    let copy = dir.join(format!("{closed}.{EXTENSION}"));
     let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (writer_copy, writer_ended) = (copy.clone(), std::sync::Arc::clone(&ended));
     r.hold(
@@ -529,7 +560,7 @@ fn a_copy_made_after_a_dropped_one_is_not_removed_with_it() {
     let mut r = Recovery::start(&root).unwrap();
     let dir = std::fs::read_dir(&root).unwrap().flatten().next().unwrap().path();
     let uid = s.docs[0].uid;
-    let copy = dir.join(format!("{uid}.figcraft"));
+    let copy = dir.join(format!("{uid}.{EXTENSION}"));
     let (go, held) = std::sync::mpsc::channel::<()>();
     let to = copy.clone();
     r.hold(
@@ -559,23 +590,23 @@ fn an_emergency_save_waits_for_the_write_in_flight_and_copies_the_newest_revisio
     let mut r = Recovery::start(&root).unwrap();
     let dir = std::fs::read_dir(&root).unwrap().flatten().next().unwrap().path();
     let uid = s.docs[0].uid;
-    let copy = dir.join(format!("{uid}.figcraft"));
+    let copy = dir.join(format!("{uid}.{EXTENSION}"));
     r.hold(uid, 0, slow_write(copy.clone()));
     r.write(&s, true);
     assert!(std::fs::read(&copy).is_ok_and(|b| b != b"stale"), "the newest revision replaced the slow write");
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The files named `*.figcraft` in the run folder under `root`.
+/// The files with the canonical native extension in the run folder under `root`.
 fn copy_count(root: &std::path::Path) -> usize {
     let Some(dir) = std::fs::read_dir(root).unwrap().flatten().next().map(|e| e.path()) else { return 0 };
-    std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "figcraft")).count()
+    std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == EXTENSION)).count()
 }
 
 /// A folder at the path of `s`'s first document's copy in the run folder under `root`.
 fn blocked_copy(root: &std::path::Path, s: &Session) -> std::path::PathBuf {
     let dir = std::fs::read_dir(root).unwrap().flatten().next().unwrap().path();
-    let blocker = dir.join(format!("{}.figcraft", s.docs[0].uid));
+    let blocker = dir.join(format!("{}.{EXTENSION}", s.docs[0].uid));
     std::fs::create_dir(&blocker).unwrap();
     blocker
 }

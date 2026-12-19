@@ -6,7 +6,7 @@ use super::{OsStr, Path, theme};
 
 /// The file types File ▸ Open and a drop on the home screen open.
 pub(crate) const OPEN_EXTENSIONS: &[&str] =
-    &["lfig", "figcraft", "fig", "jam", "penpot", "sketch", "xd", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif"];
+    &[lantern_fig_format::EXTENSION, lantern_fig_format::LEGACY_EXTENSION, "fig", "jam", "penpot", "sketch", "xd", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "heic", "heif", "avif"];
 
 /// [`OPEN_EXTENSIONS`] and the camera raw files, which open as an image too: what File ▸ Open offers.
 pub(crate) fn open_extensions() -> Vec<&'static str> {
@@ -25,7 +25,7 @@ pub(crate) fn opens(path: &Path) -> bool {
 pub(crate) fn is_document(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
-        .is_some_and(|e| ["lfig", "figcraft", "fig", "jam", "penpot", "sketch", "xd", "json"].iter().any(|x| x.eq_ignore_ascii_case(e)))
+        .is_some_and(|e| [lantern_fig_format::EXTENSION, lantern_fig_format::LEGACY_EXTENSION, "fig", "jam", "penpot", "sketch", "xd", "json"].iter().any(|x| x.eq_ignore_ascii_case(e)))
 }
 
 /// Reads the contents of dropped file `name` that has no file on disk to read by path.
