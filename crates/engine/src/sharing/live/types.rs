@@ -153,6 +153,11 @@ pub struct SessionInfo {
 }
 
 impl SessionInfo {
+    /// Whether the session sends its traffic unencrypted across the network.
+    pub fn uses_unencrypted_network(&self) -> bool {
+        self.network && self.url.starts_with("ws://")
+    }
+
     /// The invite link and WebSocket URL that let people into a session this app hosts with
     /// `access` (its own link and URL edit). `None`: no way in gives that.
     pub fn way_in(&self, access: Access) -> Option<(&str, &str)> {

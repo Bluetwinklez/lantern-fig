@@ -51,6 +51,22 @@ pub fn clean(s: &str) -> &str {
     s.trim().trim_matches(|c| matches!(c, '<' | '>' | '"' | '\''))
 }
 
+/// Whether a parsed host and port name this machine without a DNS lookup.
+pub fn loopback_host(host: &str) -> bool {
+    match host.parse::<std::net::SocketAddr>() {
+        Ok(addr) => addr.ip().is_loopback(),
+        Err(_) => host.rsplit_once(':').is_some_and(|(name, _)| name.eq_ignore_ascii_case("localhost")),
+    }
+}
+
+/// The error shown when a plugin directory would be reached over an insecure transport.
+pub const PLUGIN_DIRECTORY_TLS_REQUIRED: &str = "Plugin directories require a wss:// address or a loopback address.";
+
+/// Directory entries and bundles both travel over this connection, so protect them even without a key.
+pub fn check_plugin_directory_transport(secure: bool, host: &str) -> Result<(), &'static str> {
+    if secure || loopback_host(host) { Ok(()) } else { Err(PLUGIN_DIRECTORY_TLS_REQUIRED) }
+}
+
 /// `authority` with `default` as its port when it has none.
 fn with_port(authority: &str, default: u16) -> String {
     let has_port = match authority.rsplit_once(':') {

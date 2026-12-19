@@ -202,10 +202,20 @@ impl Config {
         self.max_file_mb.unwrap_or(if self.open_publish { 16 } else { 64 })
     }
 
-    /// What an operator should hear about these settings at startup (a public server without an
-    /// abuse contact, or one whose clients would all count as its proxy).
+    /// What an operator should hear about these settings at startup, including transport and
+    /// public hosting warnings.
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
+        let secure_public_url = self.public().ok().flatten().is_some_and(|e| e.secure);
+        let addr = self.addr();
+        if addr.as_ref().is_ok_and(|a| !a.ip().is_loopback()) && !secure_public_url {
+            out.push(
+                "Listening on a non-loopback address without a wss:// public_url. \
+                 Keys, session tokens, and files can travel unencrypted. \
+                 Put the server behind an HTTPS reverse proxy and set public_url to its wss:// address."
+                    .into(),
+            );
+        }
         let client_max = NetLimits::default().max_server_message >> 20;
         if usize::try_from(self.file_mb()).is_ok_and(|mb| mb >= client_max) {
             out.push(format!(
@@ -234,7 +244,7 @@ impl Config {
         if self.operator_contact.trim().is_empty() {
             out.push("open_publish is on but operator_contact is empty: people can't reach you about abuse; set it (and terms_url)".into());
         }
-        let behind_proxy = self.public().ok().flatten().is_some_and(|e| e.secure) || self.addr().is_ok_and(|a| a.ip().is_loopback());
+        let behind_proxy = secure_public_url || addr.is_ok_and(|a| a.ip().is_loopback());
         if behind_proxy && self.trusted_proxy.as_deref().is_none_or(|p| p.trim().is_empty()) {
             out.push(
                 "open_publish is on without trusted_proxy: behind a reverse proxy every client counts as the proxy's address, so one person's limits stop everyone; set trusted_proxy = \"127.0.0.1\"".into(),

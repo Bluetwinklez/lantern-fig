@@ -488,6 +488,23 @@ fn the_address_table_stays_bounded() {
 }
 
 #[test]
+fn warns_for_non_loopback_listeners_without_a_tls_public_url() {
+    for (listen, public_url, warns) in [
+        ("0.0.0.0:47900", None, true),
+        ("[::]:47900", Some("  "), true),
+        ("192.0.2.20:47900", Some("ws://fig.example.test/"), true),
+        ("0.0.0.0:47900", Some("wss://fig.example.test/"), false),
+        ("127.0.0.1:47900", None, false),
+        ("[::1]:47900", None, false),
+    ] {
+        let cfg = Config { listen: listen.into(), public_url: public_url.map(str::to_string), ..Config::default() };
+        cfg.check().unwrap();
+        let warnings = cfg.warnings();
+        assert_eq!(warnings.iter().any(|w| w.contains("without a wss:// public_url")), warns, "{listen}: {warnings:?}");
+    }
+}
+
+#[test]
 fn open_mode_has_safe_defaults_and_warns_the_operator() {
     let private = Config::default();
     assert_eq!(private.file_mb(), 64, "a private server behaves as before");

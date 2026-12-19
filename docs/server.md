@@ -334,7 +334,7 @@ port as everything else; no other service is involved.
   are no publisher accounts, so give it only to people you trust to put code on your team's
   machines. A plugin's author is shown as the publisher typed it in the manifest; nothing verifies
   it.
-- **Publishing.** `lantern-fig-cli plugin publish FOLDER --server ws://host:47900/` with the key in
+- **Publishing.** `lantern-fig-cli plugin publish FOLDER --server wss://host/` with the key in
   `LANTERN_FIG_SERVER_KEY` (or `?key=` in the address), or `plugin.directory.publish` from the app's
   scripts and MCP. Each version must be newer than the last (`1.0.0` → `1.0.1`); the server keeps
   every version until it is unpublished, and lists the latest.
@@ -494,7 +494,8 @@ the server still knows them, else they are told what couldn't be kept).
 ## Behind a reverse proxy (TLS)
 
 The server speaks plain WebSocket (`ws://`); TLS comes from a reverse proxy in front of it, which
-gives people `wss://` links (and browsers the `wss://` they need on an `https://` page).
+gives people `wss://` links (and browsers the `wss://` they need on an `https://` page). The server
+warns at startup if it listens on a non-loopback address without a `wss://` public URL.
 
 - Run the server on the loopback interface (`listen = "127.0.0.1:47900"`), and set
   `public_url` to the address people use, for example `wss://lantern-fig.example.com/`. Links and

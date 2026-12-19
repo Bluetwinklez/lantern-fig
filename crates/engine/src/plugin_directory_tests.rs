@@ -127,6 +127,34 @@ fn temp(tag: &str) -> PathBuf {
 const ID: &str = "org.example.tiny";
 
 #[test]
+fn plugin_directory_requires_tls_or_loopback_before_dispatch() {
+    use lantern_fig_collab::address::PLUGIN_DIRECTORY_TLS_REQUIRED;
+
+    let (mut s, d) = session();
+    for server in ["wss://plugins.example.test/", "ws://127.0.0.1:9/", "ws://[::1]:9/", "ws://LOCALHOST/"] {
+        s.execute("plugin.directory.list", &json!({"server": server})).unwrap();
+    }
+    offer(&d, ID, "1.0.0");
+    s.execute("plugin.directory.install", &json!({"server": "ws://127.0.0.1:9/", "id": ID, "confirm": true})).unwrap();
+    let requests = d.lock().unwrap().requests.len();
+    assert_eq!(requests, 5);
+
+    let remote = "ws://192.0.2.20:47900/";
+    s.prefs.plugin_directory = Some(remote.into());
+    for (command, params) in [
+        ("plugin.directory.list", json!({})),
+        ("plugin.directory.list", json!({"server": "ws://localhost.example.test/"})),
+        ("plugin.directory.install", json!({"server": remote, "id": ID, "confirm": true})),
+        ("plugin.directory.publish", json!({"server": format!("{remote}?key=example"), "plugin": ID})),
+        ("plugin.directory.unpublish", json!({"server": format!("{remote}?key=example"), "id": ID})),
+    ] {
+        let error = s.start_background(command, params).unwrap_err();
+        assert_eq!(error.to_string(), PLUGIN_DIRECTORY_TLS_REQUIRED);
+    }
+    assert_eq!(d.lock().unwrap().requests.len(), requests);
+}
+
+#[test]
 fn requiring_signatures_checks_the_pin_before_fetching() {
     let (mut s, d) = session();
     assert!(!s.prefs.require_signed_plugins);

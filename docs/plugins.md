@@ -227,9 +227,9 @@ plugins: import them in the script.
 | `widget.menu` | `{id, item, value?, fuel?}` | Uses item `item` of widget `id`'s property menu, as its bar would: an action takes no `value`; a toggle takes `true` or `false` (default: the opposite of now); a colour takes one of its options (hex, any case). The plugin is called back. One undo step; returns like `widget.insert`. |
 | `widget.hover` | `{ids?}` | Shows the hover styles of widget layers `ids`, as the canvas does while the pointer is over them: a live preview with no undo step, which the next command (or no `ids`) ends. Returns `{hovering}`. |
 | `widget.list` | `{}` | `{widgets: [{id, plugin, name, page, state, targets, fields, menu}]}`: every widget in the file. |
-| `plugin.directory.list` | `{server?, query?}` | The plugin directory at `server` (`ws://host:port/`; default: the one browsed last): `{server, plugins: [{id, name, version, description, author, api, access, commands, widget, bytes, sha256, published, versions, installed, update}]}`, the latest version of each plugin whose id, name, description or author contains `query`. `installed` is the installed version (or null), `update` whether the listed one is newer. |
+| `plugin.directory.list` | `{server?, query?}` | The plugin directory at `server` (`wss://host/`; default: the one browsed last): `{server, plugins: [{id, name, version, description, author, api, access, commands, widget, bytes, sha256, published, versions, installed, update}]}`, the latest version of each plugin whose id, name, description or author contains `query`. `installed` is the installed version (or null), `update` whether the listed one is newer. |
 | `plugin.directory.install` | `{id, version?, confirm, server?, sha256?}` | Downloads version `version` (default: the latest) and installs it, or updates the installed one. `confirm` must be `true` (installing runs the plugin's code: show its permissions first); without it nothing is downloaded. The download must match the SHA-256 the directory lists (and `sha256`, the one shown, when given). Returns `{installed, name, version, permissions, sha256, path, source, replaced}`. |
-| `plugin.directory.publish` | `{path \| plugin, server}` | Publishes a plugin folder (or its `figcraft-plugin.json`), or an installed plugin, as a new version. `server` carries the server's key: `ws://host:port/?key=…`. Returns `{published, server}`. |
+| `plugin.directory.publish` | `{path \| plugin, server}` | Publishes a plugin folder (or its `figcraft-plugin.json`), or an installed plugin, as a new version. `server` carries the server's key: `wss://host/?key=…`. Returns `{published, server}`. |
 | `plugin.directory.unpublish` | `{id, version?, server}` | Removes one version (default: every version) from the directory; needs the key. Returns `{id, removed}`. |
 
 ## Plugin directories
@@ -240,7 +240,8 @@ server's key may publish to it or unpublish from it. There are no accounts: the 
 decides who gets the key and moderates what's there.
 
 **Installing.** In **Plugins ▸ Manage plugins… ▸ Browse**, type the server's address
-(`ws://host:47900/`, or `wss://…` behind TLS) and press **Browse**: nothing is fetched before that.
+and press **Browse**. Use `wss://` for a remote server. On the same machine, you can use a loopback
+address such as `ws://127.0.0.1:47900/`.
 The list shows each plugin's latest version, author (as the publisher typed it), size and the
 access it asks for; the search filters it. **Install** opens a confirmation that lists what the
 plugin asks permission to do (read or edit the document, the commands it may call, whether it draws
@@ -268,7 +269,7 @@ you like, an `assets/` folder of up to 32 plain files (an icon, a licence) that 
 it. Publish it with the server's key:
 
 ```sh
-LANTERN_FIG_SERVER_KEY=<key> lantern-fig-cli plugin publish target/plugins/dist/counter --server ws://host:47900/
+LANTERN_FIG_SERVER_KEY=<key> lantern-fig-cli plugin publish target/plugins/dist/counter --server wss://host/
 ```
 
 (the key may also be in the address, `?key=…`, but the environment keeps it out of your shell

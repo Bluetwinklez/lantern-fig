@@ -109,6 +109,9 @@ impl FigApp {
             EngineError::Other(reason) if reason == lantern_fig_engine::plugin_directory::INVALID_SIGNATURE => {
                 crate::i18n::tr("The plugin signature could not be verified with the supplied key and SHA-256").to_string()
             }
+            EngineError::Other(reason) if reason == lantern_fig_engine::lantern_fig_collab::address::PLUGIN_DIRECTORY_TLS_REQUIRED => {
+                crate::i18n::tr("Plugin directories require a wss:// address or a loopback address.").to_string()
+            }
             _ => e.to_string(),
         };
         // A plugin's failure text may carry CR or terminal controls: log it escaped.

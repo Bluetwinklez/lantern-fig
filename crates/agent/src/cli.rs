@@ -123,7 +123,7 @@ pub struct Turn<'a> {
     pub images: &'a [crate::neutral::Image],
 }
 
-/// The token's environment variable for Codex, which reads a bearer token from one.
+/// The child environment variable used by Claude Code and Codex for the MCP bearer token.
 const TOKEN_ENV: &str = "LANTERN_FIG_MCP_TOKEN";
 
 /// The command for one turn. `files` are the attached images written to disk, for the programs
@@ -135,10 +135,12 @@ pub fn command(turn: &Turn<'_>, files: &[PathBuf]) -> Command {
     cmd.current_dir(turn.workdir).stdin(if piped { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     match turn.kind {
         ApiKind::ClaudeCode => {
+            cmd.env(TOKEN_ENV, turn.mcp_token);
+            // Claude Code expands environment references in MCP headers when loading the config.
             let config = json!({"mcpServers": {"lantern-fig": {
                 "type": "http",
                 "url": turn.mcp_url,
-                "headers": {"Authorization": format!("Bearer {}", turn.mcp_token)},
+                "headers": {"Authorization": format!("Bearer ${{{TOKEN_ENV}}}")},
             }}});
             cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
             // Only Lantern Fig's tools: no shell, no file edits, no other MCP servers.
@@ -587,6 +589,47 @@ mod tests {
         assert_eq!(texts(&all), "Built it.", "reasoning is not the answer");
         assert!(all.contains(&Parsed::Session("th-9".into())));
         assert!(all.iter().any(|x| matches!(x, Parsed::Error(e) if e.contains("limit"))));
+    }
+
+    #[test]
+    fn built_command_line_has_no_mcp_token() {
+        let token = "synthetic-mcp-token-for-test";
+        let mut turn = Turn {
+            kind: ApiKind::ClaudeCode,
+            program: Path::new("agent"),
+            model: "",
+            session: None,
+            prompt: "draw a card",
+            system: "rules",
+            mcp_url: "http://127.0.0.1:1/mcp",
+            mcp_token: token,
+            workdir: Path::new("."),
+            images: &[],
+        };
+
+        for kind in [ApiKind::ClaudeCode, ApiKind::Codex, ApiKind::OpenCode] {
+            turn.kind = kind;
+            let cmd = command(&turn, &[]);
+            assert!(
+                cmd.get_args().all(|arg| !arg.to_string_lossy().contains(token)),
+                "{kind:?} exposed the MCP token in argv"
+            );
+            if kind == ApiKind::ClaudeCode {
+                let config = cmd
+                    .get_args()
+                    .skip_while(|arg| *arg != "--mcp-config")
+                    .nth(1)
+                    .expect("MCP config argument");
+                let config: Value = serde_json::from_str(config.to_str().expect("UTF-8")).expect("MCP config JSON");
+                assert_eq!(
+                    config.pointer("/mcpServers/lantern-fig/headers/Authorization").and_then(Value::as_str),
+                    Some("Bearer ${LANTERN_FIG_MCP_TOKEN}")
+                );
+                assert!(cmd.get_envs().any(|(key, value)| {
+                    key == TOKEN_ENV && value.and_then(|value| value.to_str()) == Some(token)
+                }));
+            }
+        }
     }
 
     #[test]

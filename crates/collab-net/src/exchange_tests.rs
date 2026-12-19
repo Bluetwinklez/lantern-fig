@@ -415,6 +415,18 @@ fn background_requests_ask_a_plugin_directory() {
     assert!(matches!(exchange::background(1, bad), Some(Next::Done(..))));
 }
 
+#[test]
+fn browser_refuses_a_plain_remote_plugin_directory_before_connecting() {
+    use lantern_fig_collab::address::PLUGIN_DIRECTORY_TLS_REQUIRED;
+
+    let req = NetRequest::Plugins { server: "ws://192.0.2.20:47900/".into(), req: PluginReq::List { query: String::new() } };
+    let Some(Next::Done(events, None)) = exchange::background(1, req) else { panic!("the directory request was not refused immediately") };
+    assert!(matches!(
+        events.as_slice(),
+        [Event::Net { reply, .. }] if matches!(&**reply, NetReply::Plugins(Err(e)) if e == PLUGIN_DIRECTORY_TLS_REQUIRED)
+    ));
+}
+
 /// A file's check of its team libraries runs its requests in order, each on a connection of its
 /// own; only fetches come back, whatever a report's answer, and a bad link doesn't stop the rest.
 #[test]

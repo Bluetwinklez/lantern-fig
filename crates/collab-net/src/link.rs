@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use lantern_fig_collab::address::check_plugin_directory_transport;
 use lantern_fig_collab::code;
 use lantern_fig_collab::message::{Access, Admin, AdminReply, ClientMsg, LibraryReply, LibraryReq, PluginReply, PluginReq};
 use lantern_fig_engine::live::{
@@ -433,8 +434,8 @@ fn share(server: &str, file: &str, owner: &str, revoke: &[String], create: bool,
 /// One request to the plugin directory at `server` (its key in the address's query, if any).
 fn plugins(server: &str, req: PluginReq, limits: &NetLimits, cancel: Option<&manage::PluginCancel>) -> Result<PluginReply, String> {
     let (server, query) = Endpoint::parse(server)?;
+    check_plugin_directory_transport(server.secure, &server.host)?;
     let key = query.into_iter().find(|(k, _)| k == "key").map(|(_, v)| v).unwrap_or_default();
-    requests::key_over_tls(&server, Some(&key))?;
     manage::plugin_request(&server, key.trim(), req, limits, CONNECT, cancel)
 }
 

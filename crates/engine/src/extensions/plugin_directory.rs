@@ -13,6 +13,7 @@
 
 use std::cmp::Ordering;
 
+use lantern_fig_collab::address::{Address, check_plugin_directory_transport};
 pub use lantern_fig_collab::message::PluginEntry;
 use lantern_fig_collab::message::{PluginReply, PluginReq};
 pub use lantern_fig_plugin::bundle;
@@ -71,11 +72,13 @@ fn server(s: &Session, cmd: &str, p: &Value) -> Result<String> {
     string(p, "server")
         .filter(|v| !v.trim().is_empty())
         .or_else(|| s.prefs.plugin_directory.clone())
-        .ok_or_else(|| bad(cmd, "`server` required: the server's address, like ws://host:47900/"))
+        .ok_or_else(|| bad(cmd, "`server` required: the server's address, like wss://host/"))
 }
 
 /// One request to the directory at `server`; a refusal is an error.
 fn request(s: &mut Session, server: &str, req: PluginReq) -> Result<PluginReply> {
+    let address = Address::split(server).map_err(|e| EngineError::Other(e.into()))?;
+    check_plugin_directory_transport(address.secure, &address.host).map_err(|e| EngineError::Other(e.into()))?;
     match s.net(NetRequest::Plugins { server: server.to_string(), req })?.0 {
         NetReply::Plugins(Ok(PluginReply::Failed { reason }) | Err(reason)) => Err(EngineError::Other(reason)),
         NetReply::Plugins(Ok(r)) => Ok(r),
@@ -298,7 +301,7 @@ fn bundle_from_disk(cmd: &str, _path: &str) -> Result<Bundle> {
 /// Publish a plugin folder (or an installed plugin) as a new version (needs the server's key).
 fn publish(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "plugin.directory.publish";
-    let server = string(p, "server").ok_or_else(|| bad(cmd, "`server` required: ws://host:port/?key=… (`lantern-fig-server key` prints it)"))?;
+    let server = string(p, "server").ok_or_else(|| bad(cmd, "`server` required: wss://host/?key=… (`lantern-fig-server key` prints it)"))?;
     let bundle = match (string(p, "path"), string(p, "plugin")) {
         (Some(path), _) => bundle_from_disk(cmd, &path)?,
         (None, Some(id)) => {
@@ -329,7 +332,7 @@ fn publish(s: &mut Session, p: &Value) -> Result<Value> {
 fn unpublish(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "plugin.directory.unpublish";
     let id = string(p, "id").ok_or_else(|| bad(cmd, "`id` required"))?;
-    let server = string(p, "server").ok_or_else(|| bad(cmd, "`server` required: ws://host:port/?key=…"))?;
+    let server = string(p, "server").ok_or_else(|| bad(cmd, "`server` required: wss://host/?key=…"))?;
     let PluginReply::Removed(versions) = request(s, &server, PluginReq::Unpublish { id: id.clone(), version: string(p, "version") })? else {
         return Err(unexpected(cmd));
     };
@@ -341,7 +344,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "plugin.directory.list",
             "Browse plugin directory",
-            "{server? (ws://host:port/; default: the one browsed last), query?} → {server, plugins: [{id, name, version, description, author, api, access, commands, widget, bytes, sha256, published, versions, installed, update}]}",
+            "{server? (wss://host/; default: the one browsed last), query?} → {server, plugins: [{id, name, version, description, author, api, access, commands, widget, bytes, sha256, published, versions, installed, update}]}",
             false,
             list
         ),
@@ -355,14 +358,14 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "plugin.directory.publish",
             "Publish plugin to directory",
-            "{path (a plugin folder or its figcraft-plugin.json) | plugin (an installed plugin's id), server (ws://host:port/?key=…)} → {published: entry, server}",
+            "{path (a plugin folder or its figcraft-plugin.json) | plugin (an installed plugin's id), server (wss://host/?key=…)} → {published: entry, server}",
             false,
             publish
         ),
         spec!(
             "plugin.directory.unpublish",
             "Unpublish plugin from directory",
-            "{id, version? (default: every version), server (ws://host:port/?key=…)} → {id, removed: [versions]}",
+            "{id, version? (default: every version), server (wss://host/?key=…)} → {id, removed: [versions]}",
             false,
             unpublish
         ),

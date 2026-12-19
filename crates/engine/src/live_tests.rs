@@ -178,6 +178,19 @@ pub(crate) fn info(role: Role, me: u32) -> SessionInfo {
     }
 }
 
+#[test]
+fn warns_for_unencrypted_network_sessions() {
+    for role in [Role::Host, Role::Guest] {
+        let mut session = info(role, 1);
+        assert!(!session.uses_unencrypted_network(), "plain loopback");
+        session.network = true;
+        session.url = "ws://192.0.2.20:47900/?file=f&token=t".into();
+        assert!(session.uses_unencrypted_network(), "plain network session");
+        session.url = "wss://192.0.2.20:47900/?file=f&token=t".into();
+        assert!(!session.uses_unencrypted_network(), "TLS network session");
+    }
+}
+
 pub(crate) fn peer(id: u32, name: &str) -> Peer {
     Peer { client_id: id, name: name.into(), color: "#9747FF".into() }
 }

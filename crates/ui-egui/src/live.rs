@@ -41,6 +41,8 @@ const BROWSER_NOTE: &str = tr_noop(
 /// How undo works in a session (per person).
 const UNDO_NOTE: &str = tr_noop("Undo takes back only your own changes; what others changed since stays.");
 
+const UNENCRYPTED_SESSION: &str = tr_noop("The join secret and file contents travel over the network without encryption.");
+
 /// What a view link means for you.
 const VIEW_NOTE: &str = tr_noop("View only: you see every change as it happens but can't edit. Leave to keep a copy you can edit.");
 
@@ -711,6 +713,9 @@ pub fn share_popover(app: &mut FigApp, anchor: &egui::Response) {
             if !line.is_empty() {
                 widgets::label(ui, &line, col);
             }
+            if status.active() && app.session.live().info.as_ref().is_some_and(|info| info.uses_unencrypted_network()) {
+                widgets::label(ui, tr(UNENCRYPTED_SESSION), t.danger);
+            }
             if let Some((text, done)) = upload_status(app.session.live()) {
                 widgets::label(ui, &text, t.text_secondary);
                 if let Some(done) = done {
@@ -986,6 +991,9 @@ fn start_ui(app: &mut FigApp, ui: &mut Ui, t: &Tokens) {
     }
     if local {
         widgets::label(ui, tr("People on your network join with a code. Nothing goes through a server."), t.text_secondary);
+        if !app.ui.live.this_computer {
+            widgets::label(ui, tr(UNENCRYPTED_SESSION), t.danger);
+        }
         local_access_choice(app, ui);
     } else {
         online_note(app, ui, t, &server);

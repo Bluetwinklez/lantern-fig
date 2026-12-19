@@ -27,7 +27,7 @@
 //! secret: whoever can reach the server may join with it.
 
 use base64::Engine as _;
-use lantern_fig_collab::address::{Address, MAX_LINK, clean, safe_path, valid_host};
+use lantern_fig_collab::address::{Address, MAX_LINK, clean, loopback_host, safe_path, valid_host};
 
 /// Where a session or a server listens: `ws://host:port/path` or `wss://…` (TLS).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,10 +121,7 @@ impl Endpoint {
 
     /// The host is this machine (a loopback address or `localhost`).
     pub fn loopback(&self) -> bool {
-        match self.host.parse::<std::net::SocketAddr>() {
-            Ok(a) => a.ip().is_loopback(),
-            Err(_) => self.host.rsplit_once(':').is_some_and(|(name, _)| name.eq_ignore_ascii_case("localhost")),
-        }
+        loopback_host(&self.host)
     }
 
     /// Whether this endpoint is within an explicitly allowed server origin and path prefix.

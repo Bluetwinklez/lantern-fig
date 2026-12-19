@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use lantern_fig_collab::address::check_plugin_directory_transport;
 use lantern_fig_collab::message::{
     self, Admin, AdminReply, ClientMsg, HostInfo, LibraryReply, LibraryReq, Manage, OpenHosting, OpenLibrary, OpenPlugins, PROTOCOL, PluginReply,
     PluginReq, ServerMsg,
@@ -348,6 +349,9 @@ pub(crate) fn background(job: u64, req: NetRequest) -> Option<Next> {
         NetRequest::Plugins { server, req } => match Endpoint::parse(&server) {
             Err(e) => answer(NetReply::Plugins(Err(e))),
             Ok((server, query)) => {
+                if let Err(e) = check_plugin_directory_transport(server.secure, &server.host) {
+                    return Some(answer(NetReply::Plugins(Err(e.into()))));
+                }
                 let key = query.into_iter().find(|(k, _)| k == "key").map(|(_, v)| v).unwrap_or_default();
                 let ex = Exchange::plugins(server, key.trim().to_string(), req);
                 Next::Ask(
