@@ -211,12 +211,12 @@ pub(crate) fn write_json_entry<W: Write + Seek>(
     doc: &Document,
     allow_compact: bool,
 ) -> Result<(), FormatError> {
-    if allow_compact {
-        let compact = crate::compact::CompactDocument::new(doc);
-        write_serialized_json_entry(writer, name, doc, &compact)
+    let payload = if allow_compact {
+        crate::compact::CompactDocument::new(doc)
     } else {
-        write_serialized_json_entry(writer, name, doc, doc)
-    }
+        crate::compact::CompactDocument::legacy(doc)
+    };
+    write_serialized_json_entry(writer, name, doc, &payload)
 }
 
 pub(crate) fn write_deflated_bytes<W: Write + Seek>(writer: &mut ZipWriter<W>, name: &str, bytes: &[u8]) -> Result<(), FormatError> {

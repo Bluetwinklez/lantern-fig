@@ -307,6 +307,15 @@ pub struct Document {
     /// [`font_record`]); written when the file is saved, by family and style.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fonts: Vec<FontRecord>,
+    /// Oldest native reader capability that can interpret this file, if specified.
+    #[serde(default, rename = "minReader", skip_serializing_if = "Option::is_none")]
+    pub min_reader: Option<u32>,
+    /// Opaque keys from the native document object.
+    #[serde(skip)]
+    pub native_fields: Arc<serde_json::Map<String, serde_json::Value>>,
+    /// Opaque native layer keys, indexed by the node map's stable ID.
+    #[serde(skip)]
+    pub native_node_fields: Arc<BTreeMap<NodeId, serde_json::Map<String, serde_json::Value>>>,
 }
 
 impl Default for Document {
@@ -353,6 +362,9 @@ impl Document {
             vote_history: Vec::new(),
             timelines: BTreeMap::new(),
             fonts: Vec::new(),
+            min_reader: None,
+            native_fields: Arc::default(),
+            native_node_fields: Arc::default(),
         }
     }
 
@@ -633,6 +645,12 @@ impl Document {
         out
     }
 
+    fn remove_native_node_fields(&mut self, id: NodeId) {
+        if self.native_node_fields.contains_key(&id) {
+            Arc::make_mut(&mut self.native_node_fields).remove(&id);
+        }
+    }
+
     /// Remove a node and its subtree. Pages can only be removed while another page remains.
     pub fn remove(&mut self, id: NodeId) -> DocResult<()> {
         let node = self.get(id)?;
@@ -656,6 +674,7 @@ impl Document {
         }
         for d in self.subtree(id) {
             self.nodes.remove(&d);
+            self.remove_native_node_fields(d);
             self.dirty.touch(d);
         }
         Ok(())
@@ -668,6 +687,7 @@ impl Document {
         for c in kids {
             for d in self.subtree(c) {
                 self.nodes.remove(&d);
+                self.remove_native_node_fields(d);
                 self.dirty.touch(d);
             }
         }
@@ -1325,6 +1345,7 @@ impl Document {
         let gone: Vec<NodeId> = self.nodes.keys().filter(|k| !reachable.contains(*k)).copied().collect();
         for k in gone {
             self.nodes.remove(&k);
+            self.remove_native_node_fields(k);
         }
         // Snapshots of layers that are gone or no longer changed since marked ready for dev, or that
         // don't start with their layer, are dropped.

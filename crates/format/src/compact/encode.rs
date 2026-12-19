@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use lantern_fig_doc::color::BlendMode;
 use lantern_fig_doc::geom::Affine;
 use lantern_fig_doc::{Document, MaskType, Node, NodeId, NodeKind, VectorNetwork};
-use serde::ser::{SerializeMap, SerializeStruct};
+use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
+use serde_json::{Map, Value};
 
 use super::decode::materialized_budget;
-use super::fields::{est_node_bytes, est_vector_bytes, exact_kind_eq, exact_vector_network_eq, serialize_mirror_diff_fields, vector_fingerprint};
+use super::fields::{est_json_fields_bytes, est_node_bytes, est_vector_bytes, exact_kind_eq, exact_vector_network_eq, serialize_mirror_diff_fields, vector_fingerprint};
 
 /// Proven lower bound on the encoded bytes of one `nodes` entry: the shortest mirror record,
 /// `"1":{"mirror":true,"id":1,"source":2}`, is 37 bytes; a full record (with `name`, `type`,
@@ -40,6 +41,10 @@ impl<'a> CompactDocument<'a> {
             compact.vector_refs.clear();
         }
         compact
+    }
+
+    pub(crate) fn legacy(doc: &'a Document) -> Self {
+        Self { doc, mirrors: BTreeSet::new(), vectors: Vec::new(), vector_refs: BTreeMap::new() }
     }
 
     /// Whether this serialization emits any compact-only structures (mirrored deltas or hoisted
@@ -181,7 +186,12 @@ impl CompactDocument<'_> {
             })
             .fold(0usize, usize::saturating_add);
         let vecs_charge: usize = vectors.iter().map(|v| est_vector_bytes(v)).fold(0usize, usize::saturating_add);
-        let total_materialized = nodes_charge.saturating_add(vecs_charge);
+        let fields_charge = doc
+            .nodes()
+            .filter_map(|node| doc.native_node_fields.get(&node.id))
+            .map(est_json_fields_bytes)
+            .fold(est_json_fields_bytes(&doc.native_fields), usize::saturating_add);
+        let total_materialized = nodes_charge.saturating_add(vecs_charge).saturating_add(fields_charge);
         if total_materialized <= materialized_budget(doc.node_count().saturating_mul(MIN_RECORD_JSON_BYTES)) {
             return true;
         }
@@ -208,57 +218,63 @@ impl std::io::Write for ByteCounter {
 impl Serialize for CompactDocument<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let d = self.doc;
-        let mut st = serializer.serialize_struct("Document", 23)?;
-        st.serialize_field("name", &d.name)?;
+        let mut st = serializer.serialize_map(None)?;
+        st.serialize_entry("name", &d.name)?;
         if !d.kind.is_design() {
-            st.serialize_field("kind", &d.kind)?;
+            st.serialize_entry("kind", &d.kind)?;
         }
-        st.serialize_field("pages", &d.pages)?;
+        st.serialize_entry("pages", &d.pages)?;
         if !self.vectors.is_empty() {
-            st.serialize_field("vectors", &self.vectors)?;
+            st.serialize_entry("vectors", &self.vectors)?;
         }
-        st.serialize_field("nodes", &CompactNodesMap { doc: d, mirrors: &self.mirrors, vector_refs: &self.vector_refs })?;
-        st.serialize_field("next_id", &d.next_id())?;
-        st.serialize_field("styles", &d.styles)?;
-        st.serialize_field("variables", &d.variables)?;
-        st.serialize_field("current_page", &d.current_page)?;
-        st.serialize_field("document_colors", &d.document_colors)?;
-        st.serialize_field("comments", &d.comments)?;
+        st.serialize_entry("nodes", &CompactNodesMap { doc: d, mirrors: &self.mirrors, vector_refs: &self.vector_refs })?;
+        st.serialize_entry("next_id", &d.next_id())?;
+        st.serialize_entry("styles", &d.styles)?;
+        st.serialize_entry("variables", &d.variables)?;
+        st.serialize_entry("current_page", &d.current_page)?;
+        st.serialize_entry("document_colors", &d.document_colors)?;
+        st.serialize_entry("comments", &d.comments)?;
         if !lantern_fig_doc::Libraries::is_unused(&d.libraries) {
-            st.serialize_field("libraries", &d.libraries)?;
+            st.serialize_entry("libraries", &d.libraries)?;
         }
         if !d.color_profile.is_srgb() {
-            st.serialize_field("color_profile", &d.color_profile)?;
+            st.serialize_entry("color_profile", &d.color_profile)?;
         }
         if !d.image_presets.is_empty() {
-            st.serialize_field("image_presets", &d.image_presets)?;
+            st.serialize_entry("image_presets", &d.image_presets)?;
         }
         if !d.design_review.is_default() {
-            st.serialize_field("design_review", &d.design_review)?;
+            st.serialize_entry("design_review", &d.design_review)?;
         }
         if d.annotation_categories.is_some() {
-            st.serialize_field("annotation_categories", &d.annotation_categories)?;
+            st.serialize_entry("annotation_categories", &d.annotation_categories)?;
         }
         if !d.dev_snapshots.is_empty() {
-            st.serialize_field("dev_snapshots", &d.dev_snapshots)?;
+            st.serialize_entry("dev_snapshots", &d.dev_snapshots)?;
         }
         if d.timer.is_some() {
-            st.serialize_field("timer", &d.timer)?;
+            st.serialize_entry("timer", &d.timer)?;
         }
         if d.vote.is_some() {
-            st.serialize_field("vote", &d.vote)?;
+            st.serialize_entry("vote", &d.vote)?;
         }
         if !d.votes.is_empty() {
-            st.serialize_field("votes", &d.votes)?;
+            st.serialize_entry("votes", &d.votes)?;
         }
         if !d.vote_history.is_empty() {
-            st.serialize_field("vote_history", &d.vote_history)?;
+            st.serialize_entry("vote_history", &d.vote_history)?;
         }
         if !d.timelines.is_empty() {
-            st.serialize_field("timelines", &d.timelines)?;
+            st.serialize_entry("timelines", &d.timelines)?;
         }
         if !d.fonts.is_empty() {
-            st.serialize_field("fonts", &d.fonts)?;
+            st.serialize_entry("fonts", &d.fonts)?;
+        }
+        if let Some(min_reader) = d.min_reader {
+            st.serialize_entry("minReader", &min_reader)?;
+        }
+        for (key, value) in d.native_fields.iter() {
+            st.serialize_entry(key, value)?;
         }
         st.end()
     }
@@ -274,14 +290,17 @@ impl Serialize for CompactNodesMap<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.doc.node_count()))?;
         for node in self.doc.nodes() {
+            let native_fields = self.doc.native_node_fields.get(&node.id);
             if self.mirrors.contains(&node.id)
                 && let Some(src_id) = node.source
                 && let Some(src) = self.doc.node(src_id)
             {
                 let vref = self.vector_refs.get(&node.id).copied();
-                map.serialize_entry(&node.id, &CompactMirrorNode { node, src, vector_ref: vref })?;
+                map.serialize_entry(&node.id, &CompactMirrorNode { node, src, vector_ref: vref, native_fields })?;
             } else if let Some(&vref) = self.vector_refs.get(&node.id) {
-                map.serialize_entry(&node.id, &FullVectorRefNode { node, vector_ref: vref })?;
+                map.serialize_entry(&node.id, &FullVectorRefNode { node, vector_ref: vref, native_fields })?;
+            } else if let Some(native_fields) = native_fields {
+                map.serialize_entry(&node.id, &FullNode { node, native_fields })?;
             } else {
                 map.serialize_entry(&node.id, node)?;
             }
@@ -290,10 +309,19 @@ impl Serialize for CompactNodesMap<'_> {
     }
 }
 
+#[derive(Serialize)]
+struct FullNode<'a> {
+    #[serde(flatten)]
+    node: &'a Node,
+    #[serde(flatten)]
+    native_fields: &'a Map<String, Value>,
+}
+
 struct CompactMirrorNode<'a> {
     node: &'a Node,
     src: &'a Node,
     vector_ref: Option<u32>,
+    native_fields: Option<&'a Map<String, Value>>,
 }
 
 impl Serialize for CompactMirrorNode<'_> {
@@ -318,6 +346,7 @@ impl Serialize for CompactMirrorNode<'_> {
             }
         }
         serialize_mirror_diff_fields(&mut map, self.src, self.node)?;
+        serialize_native_fields(&mut map, self.native_fields)?;
         map.end()
     }
 }
@@ -327,6 +356,7 @@ impl Serialize for CompactMirrorNode<'_> {
 struct FullVectorRefNode<'a> {
     node: &'a Node,
     vector_ref: u32,
+    native_fields: Option<&'a Map<String, Value>>,
 }
 
 impl Serialize for FullVectorRefNode<'_> {
@@ -361,8 +391,18 @@ impl Serialize for FullVectorRefNode<'_> {
         map.serialize_entry("width", &n.width)?;
         map.serialize_entry("height", &n.height)?;
         serialize_optional_full_fields(&mut map, n)?;
+        serialize_native_fields(&mut map, self.native_fields)?;
         map.end()
     }
+}
+
+fn serialize_native_fields<S: SerializeMap>(map: &mut S, fields: Option<&Map<String, Value>>) -> Result<(), S::Error> {
+    if let Some(fields) = fields {
+        for (key, value) in fields {
+            map.serialize_entry(key, value)?;
+        }
+    }
+    Ok(())
 }
 
 fn emit_if<S: SerializeMap, T: Serialize + ?Sized>(map: &mut S, key: &str, cond: bool, val: &T) -> Result<(), S::Error> {

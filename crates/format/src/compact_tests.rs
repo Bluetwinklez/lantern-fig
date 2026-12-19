@@ -210,6 +210,62 @@ fn repeated_non_mirror_vector_networks_are_deduplicated_in_vectors_table() {
 }
 
 #[test]
+fn unknown_native_keys_round_trip_in_legacy_and_compact_files() {
+    for compact in [false, true] {
+        let mut doc = if compact { build_component_instances_doc(2, 4, 8) } else { Document::new("Legacy") };
+        let page = doc.first_page().unwrap();
+        let mut ids = vec![page];
+        if compact {
+            ids.push(doc.nodes().find(|node| node.source.is_some()).unwrap().id);
+            let icon = star_vector(8, 24.0);
+            for name in ["A", "B"] {
+                ids.push(doc.create(page, NodeKind::Vector { network: icon.clone().into() }, name, 0.0, 0.0, 48.0, 48.0).unwrap());
+            }
+        }
+
+        let mut input = to_json(&doc).unwrap();
+        if compact {
+            assert_eq!(input["nodes"][ids[1].0.to_string()]["mirror"], json!(true));
+            assert!(input["nodes"][ids[2].0.to_string()]["vectorRef"].is_u64());
+        } else {
+            input["format"] = json!("figcraft");
+        }
+        input["minReader"] = json!(VERSION);
+        input["futureDocument"] = json!({"settings": [null, false, {"level": 3}]});
+        for id in &ids {
+            input["nodes"][id.0.to_string()]["futureLayer"] = json!(["keep", id.0, null]);
+        }
+
+        let (mut opened, issues) = load_bytes(input.to_string().as_bytes()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+        opened.node_mut(page).unwrap().name = "Edited page".into();
+        let (reopened, issues) = load_bytes(&save_bytes(&opened, None).unwrap()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+        let output = to_json(&reopened).unwrap();
+        assert_eq!(output["nodes"][page.0.to_string()]["name"], "Edited page");
+        assert_eq!(output["minReader"], input["minReader"]);
+        assert_eq!(output["futureDocument"], input["futureDocument"]);
+        assert_eq!(reopened.native_node_fields.len(), ids.len());
+        for id in &ids {
+            let key = id.0.to_string();
+            assert_eq!(output["nodes"][&key]["futureLayer"], input["nodes"][&key]["futureLayer"]);
+        }
+    }
+}
+
+#[test]
+fn file_requiring_a_newer_reader_is_refused_before_layer_decode() {
+    let required = VERSION + 1;
+    for key in ["minReader", r"min\u0052eader"] {
+        let text = format!(r#"{{"version":{VERSION},"nodes":"not a map","{key}":{required}}}"#);
+        assert!(matches!(load_bytes(text.as_bytes()), Err(FormatError::Newer(v)) if v == required));
+    }
+    let mut doc = Document::new("Requires a newer reader");
+    doc.min_reader = Some(required);
+    assert!(matches!(load_bytes(&save_bytes(&doc, None).unwrap()), Err(FormatError::Newer(v)) if v == required));
+}
+
+#[test]
 fn cyclic_source_pointers_fall_back_on_encode_and_are_rejected_on_decode() {
     let mut doc = Document::new("Cycle");
     let page = doc.first_page().unwrap();

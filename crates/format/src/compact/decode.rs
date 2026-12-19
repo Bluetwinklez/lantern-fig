@@ -20,9 +20,9 @@ use lantern_fig_doc::{
 };
 use serde::de::{DeserializeSeed, Error as DeError, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::fields::{MirrorPatch, apply_full_patch, apply_mirror_patch, deserialize_patch_field, est_node_bytes, est_vector_bytes};
+use super::fields::{MirrorPatch, apply_full_patch, apply_mirror_patch, deserialize_patch_field, est_json_fields_bytes, est_node_bytes, est_vector_bytes};
 use crate::FormatError;
 
 /// Maximum number of nodes accepted in one `document.json`.
@@ -53,22 +53,32 @@ pub(crate) fn json_uses_compact(json: &[u8]) -> bool {
 }
 
 /// Parse a `document.json` string (legacy v1 or compact mirrors/vectors), checking the native
-/// version and image index first. The shared header reader ignores the format label, so
+/// version, image index and reader requirement first. The shared header reader ignores the format label, so
 /// legacy "figcraft", current "lantern-fig" and older unlabeled JSON all use this same path.
 pub(crate) fn parse_compact_document(text: &str) -> Result<(Document, Header), FormatError> {
-    if !text.contains("\"mirror\"") && !text.contains("\"vectorRef\"") && !text.contains("\\u") {
-        return lantern_lantern_fig_format::read_document_json::<Document>(text).map_err(|e| match e {
-            lantern_lantern_fig_format::ReadDocumentError::Json(error) => FormatError::Corrupt(error.to_string()),
-            lantern_lantern_fig_format::ReadDocumentError::NewerVersion(error) => FormatError::Newer(error.0),
-        });
-    }
-    parse_compact_document_with_budget(text, materialized_budget(text.len()))
+    let budget = if text.contains("\"mirror\"") || text.contains("\"vectorRef\"") || text.contains("\\u") {
+        materialized_budget(text.len())
+    } else {
+        usize::MAX
+    };
+    parse_compact_document_with_budget(text, budget)
 }
 
 /// [`parse_compact_document`] with an explicit materialized memory budget.
 pub(crate) fn parse_compact_document_with_budget(text: &str, budget: usize) -> Result<(Document, Header), FormatError> {
     let header = lantern_lantern_fig_format::read_header(text).map_err(|e| FormatError::Corrupt(e.to_string()))?;
     lantern_lantern_fig_format::check_version(&header).map_err(|e| FormatError::Newer(e.0))?;
+    if text.contains("\"minReader\"") || text.contains("\\u") {
+        #[derive(Deserialize)]
+        struct ReaderRequirement {
+            #[serde(rename = "minReader")]
+            min_reader: Option<u64>,
+        }
+        let requirement: ReaderRequirement = serde_json::from_str(text).map_err(|e| FormatError::Corrupt(e.to_string()))?;
+        if let Some(required) = requirement.min_reader.filter(|&v| v > u64::from(crate::VERSION)) {
+            return Err(FormatError::Newer(u32::try_from(required).unwrap_or(u32::MAX)));
+        }
+    }
     let mut de = serde_json::Deserializer::from_str(text);
     let wire = CompactDocSeed { budget }.deserialize(&mut de).map_err(|e| FormatError::Corrupt(e.to_string()))?;
     de.end().map_err(|e| FormatError::Corrupt(e.to_string()))?;
@@ -80,8 +90,9 @@ struct CompactDocWire {
     name: String,
     kind: FileKind,
     pages: Vec<NodeId>,
-    nodes: BTreeMap<NodeId, CompactNodeEntry>,
-    nodes_parsed_bytes: usize,
+    nodes: ParsedNodes,
+    min_reader: Option<u32>,
+    native_fields: Map<String, Value>,
     vectors_raw: Option<Value>,
     next_id: NodeId,
     styles: Vec<Style>,
@@ -155,7 +166,9 @@ struct DocParseState {
     name: Option<String>,
     kind: Option<FileKind>,
     pages: Option<Vec<NodeId>>,
-    nodes: Option<(BTreeMap<NodeId, CompactNodeEntry>, usize)>,
+    nodes: Option<ParsedNodes>,
+    min_reader: Option<u32>,
+    native_fields: Map<String, Value>,
     vectors_raw: Option<Value>,
     next_id: Option<NodeId>,
     styles: Option<Vec<Style>>,
@@ -179,13 +192,13 @@ struct DocParseState {
 
 impl DocParseState {
     fn finish<E: DeError>(self) -> Result<CompactDocWire, E> {
-        let (nodes, nodes_parsed_bytes) = self.nodes.ok_or_else(|| E::missing_field("nodes"))?;
         Ok(CompactDocWire {
             name: self.name.ok_or_else(|| E::missing_field("name"))?,
             kind: self.kind.unwrap_or_default(),
             pages: self.pages.ok_or_else(|| E::missing_field("pages"))?,
-            nodes,
-            nodes_parsed_bytes,
+            nodes: self.nodes.ok_or_else(|| E::missing_field("nodes"))?,
+            min_reader: self.min_reader,
+            native_fields: self.native_fields,
             vectors_raw: self.vectors_raw,
             next_id: self.next_id.ok_or_else(|| E::missing_field("next_id"))?,
             styles: self.styles.unwrap_or_default(),
@@ -211,6 +224,10 @@ impl DocParseState {
 
 fn read_doc_field<'de, A: MapAccess<'de>>(key: &str, map: &mut A, s: &mut DocParseState, budget: usize) -> Result<(), A::Error> {
     match key {
+        "format" | "version" | "imageIndex" => {
+            map.next_value::<IgnoredAny>()?;
+        }
+        "minReader" => s.min_reader = map.next_value()?,
         "name" => s.name = Some(map.next_value()?),
         "kind" => s.kind = Some(map.next_value()?),
         "pages" => s.pages = Some(map.next_value()?),
@@ -235,7 +252,7 @@ fn read_doc_field<'de, A: MapAccess<'de>>(key: &str, map: &mut A, s: &mut DocPar
         "timelines" => s.timelines = Some(map.next_value()?),
         "fonts" => s.fonts = Some(map.next_value()?),
         _ => {
-            let _ = map.next_value::<IgnoredAny>()?;
+            s.native_fields.insert(key.to_owned(), map.next_value()?);
         }
     }
     Ok(())
@@ -245,8 +262,15 @@ struct NodesMapSeed {
     budget: usize,
 }
 
+#[derive(Default)]
+struct ParsedNodes {
+    entries: BTreeMap<NodeId, CompactNodeEntry>,
+    native_fields: BTreeMap<NodeId, Map<String, Value>>,
+    charged: usize,
+}
+
 impl<'de> DeserializeSeed<'de> for NodesMapSeed {
-    type Value = (BTreeMap<NodeId, CompactNodeEntry>, usize);
+    type Value = ParsedNodes;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
         deserializer.deserialize_map(NodesMapVisitor { budget: self.budget })
@@ -258,35 +282,44 @@ struct NodesMapVisitor {
 }
 
 impl<'de> Visitor<'de> for NodesMapVisitor {
-    type Value = (BTreeMap<NodeId, CompactNodeEntry>, usize);
+    type Value = ParsedNodes;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a map of node ids to nodes")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut nodes = BTreeMap::new();
-        let mut charged = 0usize;
+        let mut nodes = ParsedNodes::default();
         while let Some(id) = map.next_key::<NodeId>()? {
-            if nodes.len() >= MAX_NODES {
+            if nodes.entries.len() >= MAX_NODES {
                 return Err(A::Error::custom(format!("document exceeds maximum of {MAX_NODES} nodes")));
             }
-            let entry = map.next_value::<CompactNodeEntry>()?;
+            let NodeRecord { entry, native_fields } = map.next_value()?;
             let charge = match &entry {
                 CompactNodeEntry::Full { node, .. } => est_node_bytes(node),
                 CompactNodeEntry::Mirror(_) => std::mem::size_of::<Node>(),
             };
-            charged = charged.saturating_add(charge);
-            if charged > self.budget {
+            nodes.charged = nodes.charged.saturating_add(charge).saturating_add(est_json_fields_bytes(&native_fields));
+            if nodes.charged > self.budget {
                 return Err(A::Error::custom("document exceeds materialized memory budget"));
             }
-            nodes.insert(id, entry);
+            if native_fields.is_empty() {
+                nodes.native_fields.remove(&id);
+            } else {
+                nodes.native_fields.insert(id, native_fields);
+            }
+            nodes.entries.insert(id, entry);
         }
-        Ok((nodes, charged))
+        Ok(nodes)
     }
 }
 
-impl<'de> Deserialize<'de> for CompactNodeEntry {
+struct NodeRecord {
+    entry: CompactNodeEntry,
+    native_fields: Map<String, Value>,
+}
+
+impl<'de> Deserialize<'de> for NodeRecord {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_map(CompactNodeVisitor)
     }
@@ -295,7 +328,7 @@ impl<'de> Deserialize<'de> for CompactNodeEntry {
 struct CompactNodeVisitor;
 
 impl<'de> Visitor<'de> for CompactNodeVisitor {
-    type Value = CompactNodeEntry;
+    type Value = NodeRecord;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a layer object")
@@ -321,7 +354,7 @@ struct NodeAccumulator {
     explicit_kind: Option<NodeKind>,
     kind_type: Option<String>,
     kind_network: Option<VectorNetwork>,
-    kind_extra: Option<serde_json::Map<String, Value>>,
+    kind_extra: Map<String, Value>,
     patch: MirrorPatch,
 }
 
@@ -340,16 +373,14 @@ fn read_node_key<'de, A: MapAccess<'de>>(key: &str, map: &mut A, acc: &mut NodeA
             if deserialize_patch_field(other, map, &mut acc.patch)? {
                 return Ok(());
             }
-            // Any other key belongs to the kind (or is unknown); `NodeKind`'s own serde keeps what it knows.
-            let val = map.next_value::<Value>()?;
-            acc.kind_extra.get_or_insert_with(serde_json::Map::new).insert(other.to_owned(), val);
+            acc.kind_extra.insert(other.to_owned(), map.next_value()?);
         }
     }
     Ok(())
 }
 
 impl NodeAccumulator {
-    fn finish<E: DeError>(mut self) -> Result<CompactNodeEntry, E> {
+    fn finish<E: DeError>(mut self) -> Result<NodeRecord, E> {
         let id = self.id.ok_or_else(|| E::missing_field("id"))?;
         if self.is_mirror {
             if self.explicit_kind.is_some() && self.vector_ref.is_some() {
@@ -359,7 +390,7 @@ impl NodeAccumulator {
                 return Err(E::custom("mirror node must use `kind` or `vectorRef`, not `type`"));
             }
             let source = self.source.flatten().ok_or_else(|| E::missing_field("source"))?;
-            return Ok(CompactNodeEntry::Mirror(Box::new(CompactMirror {
+            let entry = CompactNodeEntry::Mirror(Box::new(CompactMirror {
                 id,
                 source,
                 parent: self.parent.flatten(),
@@ -367,13 +398,14 @@ impl NodeAccumulator {
                 vector_ref: self.vector_ref,
                 explicit_kind: self.explicit_kind,
                 patch: self.patch,
-            })));
+            }));
+            return Ok(NodeRecord { entry, native_fields: self.kind_extra });
         }
 
         let name = self.patch.name.take().ok_or_else(|| E::missing_field("name"))?;
         let width = self.patch.width.take().ok_or_else(|| E::missing_field("width"))?;
         let height = self.patch.height.take().ok_or_else(|| E::missing_field("height"))?;
-        let (kind, vector_ref) = build_full_kind(self.kind_type, self.kind_network, self.vector_ref, self.kind_extra)?;
+        let (kind, vector_ref) = build_full_kind(self.kind_type, self.kind_network, self.vector_ref, &mut self.kind_extra)?;
         let mut node = Node::new(id, kind, name, 0.0, 0.0);
         // Reset kind-specific Node::new presets back to Node's serde defaults before applying fields.
         node.width = width;
@@ -392,7 +424,8 @@ impl NodeAccumulator {
         node.opacity = 1.0;
         node.scale_factor = 1.0;
         apply_full_patch(&mut node, self.patch);
-        Ok(CompactNodeEntry::Full { node: Box::new(node), vector_ref })
+        let entry = CompactNodeEntry::Full { node: Box::new(node), vector_ref };
+        Ok(NodeRecord { entry, native_fields: self.kind_extra })
     }
 }
 
@@ -400,7 +433,7 @@ fn build_full_kind<E: DeError>(
     kind_type: Option<String>,
     kind_network: Option<VectorNetwork>,
     vector_ref: Option<u32>,
-    kind_extra: Option<serde_json::Map<String, Value>>,
+    kind_extra: &mut Map<String, Value>,
 ) -> Result<(NodeKind, Option<u32>), E> {
     let ty = kind_type.ok_or_else(|| E::missing_field("type"))?;
     if vector_ref.is_some() && ty != "vector" {
@@ -419,7 +452,12 @@ fn build_full_kind<E: DeError>(
             (None, None) => Err(E::missing_field("network")),
         },
         _ => {
-            let mut map = kind_extra.unwrap_or_default();
+            let mut map = Map::new();
+            for &key in kind_keys(&ty) {
+                if let Some(value) = kind_extra.remove(key) {
+                    map.insert(key.to_owned(), value);
+                }
+            }
             map.insert("type".to_owned(), Value::String(ty));
             let kind = serde_json::from_value::<NodeKind>(Value::Object(map)).map_err(E::custom)?;
             Ok((kind, None))
@@ -427,8 +465,29 @@ fn build_full_kind<E: DeError>(
     }
 }
 
+/// Fields flattened from NodeKind into a full node record. Keep this in sync with NodeKind and TextData.
+fn kind_keys(ty: &str) -> &'static [&'static str] {
+    match ty {
+        "page" => &["background", "flows", "prototype", "opening"],
+        "section" => &["contents_hidden"],
+        "ellipse" => &["start", "sweep", "inner"],
+        "polygon" => &["count"],
+        "star" => &["count", "inner_ratio"],
+        "text" => &[
+            "characters", "style", "runs", "auto_resize", "align_h", "align_v", "paragraph_spacing", "paragraph_indent", "list", "paragraphs",
+            "list_spacing", "hanging_punctuation", "hanging_list", "word_break", "leading_trim", "max_lines", "wrap_style", "features", "path",
+            "saved_breaks", "saved_size",
+        ],
+        "booleanOp" => &["op"],
+        "component" => &["description", "props", "prop_order"],
+        "componentSet" => &["description"],
+        "instance" => &["component", "props"],
+        _ => &[],
+    }
+}
+
 fn materialize(wire: CompactDocWire, budget: usize) -> Result<Document, FormatError> {
-    let uses_vectors = wire.nodes.values().any(|entry| match entry {
+    let uses_vectors = wire.nodes.entries.values().any(|entry| match entry {
         CompactNodeEntry::Full { vector_ref, .. } => vector_ref.is_some(),
         CompactNodeEntry::Mirror(m) => m.vector_ref.is_some(),
     });
@@ -448,12 +507,12 @@ fn materialize(wire: CompactDocWire, budget: usize) -> Result<Document, FormatEr
     // cannot together exceed `budget` before resolution begins; resolution below then charges only
     // the incremental growth when each raw entry is replaced by its materialized node.
     let vectors_charge: usize = vectors.iter().map(|v| est_vector_bytes(v)).fold(0usize, usize::saturating_add);
-    let mut charged: usize = wire.nodes_parsed_bytes.saturating_add(vectors_charge);
+    let mut charged = wire.nodes.charged.saturating_add(vectors_charge).saturating_add(est_json_fields_bytes(&wire.native_fields));
     if charged > budget {
         return Err(FormatError::Corrupt("document vectors exceed materialized memory budget".into()));
     }
 
-    let mut raw = wire.nodes;
+    let mut raw = wire.nodes.entries;
     let ids: Vec<NodeId> = raw.keys().copied().collect();
     let mut resolved: HashMap<NodeId, Arc<Node>> = HashMap::with_capacity(ids.len());
     let mut resolving: Vec<NodeId> = Vec::new();
@@ -486,6 +545,9 @@ fn materialize(wire: CompactDocWire, budget: usize) -> Result<Document, FormatEr
     doc.vote_history = wire.vote_history;
     doc.timelines = wire.timelines;
     doc.fonts = wire.fonts;
+    doc.min_reader = wire.min_reader;
+    doc.native_fields = Arc::new(wire.native_fields);
+    doc.native_node_fields = Arc::new(wire.nodes.native_fields);
     doc.set_raw_nodes(resolved, wire.next_id);
     Ok(doc)
 }

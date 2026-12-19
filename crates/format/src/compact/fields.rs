@@ -286,6 +286,26 @@ pub(super) fn est_vector_bytes(net: &VectorNetwork) -> usize {
         .saturating_add(region_fills)
 }
 
+/// Estimated retained size of opaque JSON fields.
+pub(super) fn est_json_fields_bytes(fields: &serde_json::Map<String, serde_json::Value>) -> usize {
+    use serde_json::Value;
+
+    fn value_bytes(value: &Value) -> usize {
+        match value {
+            Value::String(s) => s.len(),
+            Value::Array(values) => values.iter().fold(0usize, |total, value| {
+                total.saturating_add(std::mem::size_of::<Value>()).saturating_add(value_bytes(value))
+            }),
+            Value::Object(fields) => est_json_fields_bytes(fields),
+            _ => 0,
+        }
+    }
+
+    fields.iter().fold(0usize, |total, (key, value)| {
+        total.saturating_add(64).saturating_add(key.len()).saturating_add(value_bytes(value))
+    })
+}
+
 /// Conservative heap byte estimate for one materialized `Node`.
 pub(super) fn est_node_bytes(node: &Node) -> usize {
     let kind_extra = match &node.kind {
