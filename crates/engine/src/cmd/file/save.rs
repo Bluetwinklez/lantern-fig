@@ -118,9 +118,11 @@ impl FileSnapshot {
         let path = self.path.as_deref().ok_or(EngineError::NoDocument)?;
         refuse_dropping_images(ds, path)?;
         refuse_unconfirmed_repair(ds, path, false)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let _lock = crate::file_access::lock_save_destination(&crate::file_access::allow(path, crate::file_access::Access::Write)?)?;
         refuse_overwriting_changes(ds.on_disk.as_ref(), path)?;
         write(path, bytes)?;
-        ds.note_disk_save();
+        ds.note_disk_save(crate::library::stat(path).ok());
         Ok(self.saved_as_of(s))
     }
 
@@ -189,11 +191,12 @@ fn refuse_unconfirmed_repair(ds: &DocState, path: &str, confirmed: bool) -> Resu
 }
 
 /// Saving over the tab's own file would lose what another app wrote to it since (#1330).
-fn refuse_overwriting_changes(on_disk: Option<&crate::library::Stamp>, path: &str) -> Result<()> {
-    match (on_disk, crate::library::stat(path)) {
-        (Some(was), Ok(now)) if now != *was => Err(EngineError::Other(format!(
-            "{} wasn't saved: the file changed on disk since it was opened or saved here (another app or lantern-fig-cli wrote to it), and saving would replace those changes. Revert to saved to load them, or Save as to keep this version as well.",
-            file_stem(path)
+fn refuse_overwriting_changes(on_disk: Option<&crate::library::Stamp>, path: impl AsRef<Path>) -> Result<()> {
+    let path = path.as_ref();
+    match (on_disk, crate::file_access::stamp(path)) {
+        (Some(was), Ok(now)) if now != *was => Err(EngineError::SaveConflict(format!(
+            "{} wasn't saved: the file changed on disk since it was opened or saved here. Save as to keep your changes in another file.",
+            path.display()
         ))),
         _ => Ok(()),
     }
@@ -279,7 +282,7 @@ fn save_native(s: &mut Session, i: usize, path: String, _overwrite: bool, _creat
     let snapshot_doc = snapshot.doc.clone();
     ds.doc = snapshot.doc;
     ds.path = Some(path.clone());
-    ds.note_disk_save();
+    ds.note_disk_save(crate::library::stat(&path).ok());
     mark_saved(s, &json!({}))?;
     remember(s, &path);
     Ok(with_font_warning(&snapshot_doc, json!({"path": path, "bytes": bytes.len()})))
@@ -330,6 +333,7 @@ pub struct CompletedNativeSave {
     prepared: PreparedNativeSave,
     result: Value,
     destination: std::path::PathBuf,
+    on_disk: Option<crate::library::Stamp>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -405,7 +409,7 @@ impl PreparedNativeSave {
     pub fn write(self) -> Result<CompletedNativeSave> {
         let (doc_to_save, thumb) = self.snapshot.prepared(Some(&self.path));
         let destination = crate::file_access::allow(&self.path, crate::file_access::Access::Write)?;
-        let written = crate::file_access::save_native_file_carrying(
+        let (written, on_disk) = crate::file_access::save_native_file_carrying_stamped(
             &destination,
             &doc_to_save,
             thumb.as_deref(),
@@ -421,13 +425,13 @@ impl PreparedNativeSave {
                         file_stem(&self.path)
                     )));
                 }
-                refuse_overwriting_changes(self.on_disk.as_ref(), &self.path)?;
+                refuse_overwriting_changes(self.on_disk.as_ref(), &destination)?;
                 Ok(open)
             },
         )?;
         let bytes = usize::try_from(written).unwrap_or(usize::MAX);
         let result = with_font_warning(&self.snapshot.doc, json!({"path": self.path, "bytes": bytes}));
-        Ok(CompletedNativeSave { prepared: self, result, destination })
+        Ok(CompletedNativeSave { prepared: self, result, destination, on_disk })
     }
 }
 
@@ -445,7 +449,7 @@ impl CompletedNativeSave {
     }
 
     fn commit_with(self, s: &mut Session, remember_path: bool) -> Value {
-        let Self { prepared: PreparedNativeSave { mut snapshot, path, before, .. }, result, destination } = self;
+        let Self { prepared: PreparedNativeSave { mut snapshot, path, before, .. }, result, destination, on_disk } = self;
         if let Some(ds) = snapshot.tab(s) {
             if snapshot.path.as_deref() != Some(path.as_str()) {
                 if Arc::ptr_eq(&ds.doc, &before) {
@@ -458,7 +462,7 @@ impl CompletedNativeSave {
                 snapshot.path = Some(path.clone());
             }
             ds.carried.saved_to(destination, &snapshot.branches, snapshot.doc.published.is_some());
-            ds.note_disk_save();
+            ds.note_disk_save(on_disk);
         }
         snapshot.saved_as_of(s);
         if remember_path {

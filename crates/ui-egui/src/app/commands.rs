@@ -102,6 +102,12 @@ impl FigApp {
     /// Show command `id`'s error.
     pub(crate) fn failed(&mut self, id: &str, e: &lantern_fig_engine::EngineError) {
         use lantern_fig_engine::EngineError;
+        if matches!(e, EngineError::SaveConflict(_))
+            && let Some(doc) = self.session.docs.get(lantern_fig_engine::branches::file_tab(&self.session))
+        {
+            self.offer_conflict_save_as(doc.uid, lantern_fig_engine::file_access::current());
+            return;
+        }
         let msg = match e {
             EngineError::Disabled(_, reason) if reason == lantern_fig_engine::live::CONTENT_ONLY => {
                 crate::i18n::tr("Content Editor links can change text and replace existing image fills").to_string()

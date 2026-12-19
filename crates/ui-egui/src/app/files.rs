@@ -5,8 +5,9 @@ use super::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::{AUTO_SAVE_RETRY_SECS, AUTO_SAVE_SECS};
-use crate::{Delivery, PendingRepairSave};
+use crate::{Delivery, PendingRepairSave, PendingSaveConflict};
 use lantern_fig_engine::cmd::file::FileSnapshot;
+use lantern_fig_engine::file_access::{self, Roots};
 
 impl FigApp {
     pub fn save_as_dialog(&mut self) {
@@ -15,7 +16,8 @@ impl FigApp {
             return;
         }
         let Ok(name) = self.session.doc().map(|d| d.name.clone()) else { return };
-        self.pick_save(i18n::tr("Save as"), &format!("{name}.lfig"), &["lfig", "fig"], |app, mut p| {
+        let roots = file_access::current();
+        self.pick_save(i18n::tr("Save as"), &format!("{name}.lfig"), &["lfig", "fig"], move |app, mut p| {
             if p.extension().is_none_or(OsStr::is_empty) {
                 if !p.set_extension("lfig") {
                     app.toast(i18n::tr("Use the .lfig or .fig extension."));
@@ -37,8 +39,44 @@ impl FigApp {
                 app.toast(i18n::tr("Use the .lfig or .fig extension."));
                 return;
             }
-            app.save_to_picked_path(p.to_string_lossy().into_owned());
+            file_access::confined(roots.as_ref(), || app.save_to_picked_path(p.to_string_lossy().into_owned()));
         });
+    }
+
+    pub(crate) fn offer_conflict_save_as(&mut self, uid: u64, roots: Option<Arc<Roots>>) {
+        self.pending_save_conflict = Some(PendingSaveConflict { uid, roots });
+    }
+
+    pub(crate) fn show_save_conflict(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.pending_save_conflict else { return };
+        let Some(i) = self.session.docs.iter().position(|d| d.uid == pending.uid) else {
+            self.pending_save_conflict = None;
+            return;
+        };
+        if !self.shows(pending.uid) {
+            return;
+        }
+        let response = egui::Modal::new(egui::Id::unique("save_conflict")).show(ctx, |ui| {
+            ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(0.0, 420.0));
+            ui.heading(i18n::tr("Save conflict"));
+            ui.label(&self.session.docs[i].doc.name);
+            ui.label(i18n::tr("This file changed on disk or is being saved elsewhere. Save your changes to another file."));
+            ui.horizontal_wrapped(|ui| {
+                let save_as = ui.button(i18n::tr("Save as")).clicked();
+                let cancel = ui.button(i18n::tr("Cancel")).clicked();
+                (save_as, cancel)
+            })
+            .inner
+        });
+        let (save_as, cancel) = response.inner;
+        if (save_as || cancel || response.should_close()) && let Some(pending) = self.pending_save_conflict.take() {
+            if save_as {
+                let previous = std::mem::replace(&mut self.session.active, i);
+                file_access::confined(pending.roots.as_ref(), || self.save_as_dialog());
+                self.session.active = previous;
+            }
+            ctx.request_repaint();
+        }
     }
 
     pub(crate) fn save_to_picked_path(&mut self, path: String) {

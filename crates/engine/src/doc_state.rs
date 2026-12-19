@@ -224,9 +224,9 @@ impl DocState {
     }
 
     /// The tab's file was saved; any failed refresh is obsolete.
-    pub(crate) fn note_disk_save(&mut self) {
+    pub(crate) fn note_disk_save(&mut self, stamp: Option<library::Stamp>) {
         self.repaired_file = false;
-        self.on_disk = self.path.as_deref().and_then(|p| library::stat(p).ok());
+        self.on_disk = stamp;
         self.refresh_failure = None;
         self.disk_saves += 1;
     }

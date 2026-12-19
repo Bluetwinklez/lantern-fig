@@ -86,6 +86,45 @@ fn two_windows(path: &str) -> (Session, Session) {
     (first, second)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn two_savers_get_a_conflict_without_losing_either_edit() {
+    use crate::EngineError;
+    use crate::cmd::file::PreparedNativeSave;
+
+    let path = temp_file("overlapping-saves");
+    let (mut first, mut second) = two_windows(&path);
+    let original = std::fs::read(&path).unwrap();
+    first.execute("page.rename", &json!({"name": "First edit"})).unwrap();
+    second.execute("page.rename", &json!({"name": "Second edit"})).unwrap();
+    let uid = second.ds().unwrap().uid;
+    let overlapping = PreparedNativeSave::prepare_auto(&mut second, uid).unwrap().unwrap();
+    let staged_before_first_save = PreparedNativeSave::prepare_auto(&mut second, uid).unwrap().unwrap();
+    let second_edit = FileSnapshot::of(second.ds().unwrap()).encode().unwrap();
+
+    crate::file_access::save_native_file(&path, first.doc().unwrap(), None, &[], &[], &[], || {
+        // At the replacement boundary, the first saver has the lock and neither has renamed yet.
+        assert!(matches!(overlapping.write(), Err(EngineError::SaveConflict(msg)) if msg.contains("another save is in progress")));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        Ok(())
+    })
+    .unwrap();
+    let first_saved = std::fs::read(&path).unwrap();
+    assert_ne!(first_saved, original);
+    assert!(matches!(staged_before_first_save.write(), Err(EngineError::SaveConflict(msg)) if msg.contains("changed on disk")));
+    assert_eq!(std::fs::read(&path).unwrap(), first_saved);
+    assert_eq!(page_on_disk(&path), "First edit");
+    assert!(second.ds().unwrap().is_dirty());
+    assert_eq!(FileSnapshot::of(second.ds().unwrap()).encode().unwrap(), second_edit);
+
+    let copy = std::path::Path::new(&path).with_file_name("Second.figcraft");
+    second.execute("file.saveAs", &json!({"path": copy})).unwrap();
+    assert_eq!(page_on_disk(copy.to_str().unwrap()), "Second edit");
+    assert_eq!(std::fs::read(&path).unwrap(), first_saved);
+    drop((first, second));
+    let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+}
+
 #[test]
 fn another_windows_save_refreshes_the_clean_tab_and_survives_both_close_orders() {
     for close_first in [true, false] {

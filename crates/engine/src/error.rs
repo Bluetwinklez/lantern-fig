@@ -15,6 +15,8 @@ pub enum EngineError {
     NoNode(NodeId),
     #[error("{0}")]
     Other(String),
+    #[error("{0}")]
+    SaveConflict(String),
     /// The default decoder budget was reached and the larger per-file budget is available.
     #[error("{0}")]
     FigImportBudget(String),
@@ -47,6 +49,7 @@ impl EngineError {
         match self {
             EngineError::BadParams { cmd, msg } => EngineError::BadParams { cmd, msg: format!("step {step}: {msg}") },
             EngineError::Other(msg) => EngineError::Other(format!("step {step}: {msg}")),
+            EngineError::SaveConflict(msg) => EngineError::SaveConflict(format!("step {step}: {msg}")),
             EngineError::FigImportBudget(msg) => EngineError::FigImportBudget(format!("step {step}: {msg}")),
             EngineError::Disabled(cmd, msg) => EngineError::Disabled(cmd, format!("step {step}: {msg}")),
             EngineError::Internal { cmd, msg } => EngineError::Internal { cmd, msg: format!("step {step}: {msg}") },

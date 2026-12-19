@@ -682,19 +682,79 @@ pub fn save_native_file_carrying<Held>(
     create_only: bool,
     before_replace: impl FnOnce() -> Result<Held>,
 ) -> Result<u64> {
+    save_native_file_carrying_stamped(path, doc, thumbnail_png, (versions, branches, carried), extra_stores, create_only, before_replace)
+        .map(|(bytes, _)| bytes)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_native_file_carrying_stamped<Held>(
+    path: impl AsRef<Path>,
+    doc: &lantern_fig_doc::Document,
+    thumbnail_png: Option<&[u8]>,
+    (versions, branches, carried): (&[lantern_fig_format::Version], &[lantern_fig_format::Branch], &lantern_fig_format::Carried),
+    extra_stores: &[Arc<dyn lantern_fig_doc::ImageLoader>],
+    create_only: bool,
+    before_replace: impl FnOnce() -> Result<Held>,
+) -> Result<(u64, Option<Stamp>)> {
     let path = path.as_ref();
     let dest = allow(path, Access::Write)?;
     let mut refused = None;
+    let mut lock = None;
     let check = || {
-        before_replace().map_err(|e| {
-            let format_error = lantern_fig_format::FormatError::Io(e.to_string());
-            refused = Some(e);
-            format_error
-        })
+        lock_save_destination(&dest)
+            .and_then(|held| {
+                lock = Some(held);
+                before_replace()
+            })
+            .map_err(|e| {
+                let format_error = lantern_fig_format::FormatError::Io(e.to_string());
+                refused = Some(e);
+                format_error
+            })
     };
     let written = lantern_fig_format::save_file_carrying(doc, &dest, thumbnail_png, versions, branches, carried, extra_stores, create_only, check);
     // The refusal keeps its own error, not the format crate's wording of it.
-    refused.map_or_else(|| written.map_err(|e| EngineError::Other(e.to_string())), Err)
+    let bytes = refused.map_or_else(|| written.map_err(|e| EngineError::Other(e.to_string())), Err)?;
+    let saved_stamp = stamp(&dest).ok();
+    drop(lock);
+    Ok((bytes, saved_stamp))
+}
+
+/// Lock the destination's name, which stays stable when the document is atomically replaced.
+/// The marker stays in place so all writers lock the same inode. Closing the handle releases
+/// the lock, including after a crash. The directory lets markers use the full destination name.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn lock_save_destination(dest: &Path) -> Result<std::fs::File> {
+    let name = dest.file_name().ok_or_else(|| EngineError::Other(format!("{} needs a file name", dest.display())))?;
+    let dir = dest.with_file_name(".lantern-fig-save-locks");
+    let checked_dir = allow(&dir, Access::Write)?;
+    match std::fs::create_dir(&checked_dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(io(&checked_dir)(e)),
+    }
+    if !std::fs::symlink_metadata(&dir).map_err(io(&dir))?.file_type().is_dir() {
+        return Err(EngineError::Other(format!("{} is not a save lock directory", dir.display())));
+    }
+    let marker = dir.join(name);
+    let checked_marker = allow(&marker, Access::Write)?;
+    match std::fs::symlink_metadata(&marker) {
+        Ok(meta) if !meta.is_file() => {
+            return Err(EngineError::Other(format!("{} is not a regular save lock file", marker.display())));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io(&marker)(e)),
+    }
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&checked_marker).map_err(io(&marker))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(EngineError::SaveConflict(format!(
+            "{} wasn't saved: another save is in progress. Save as to keep your changes in another file, or try again.",
+            dest.display()
+        ))),
+        Err(std::fs::TryLockError::Error(e)) => Err(io(&marker)(e)),
+    }
 }
 
 /// Write `bytes` to `path` through a uniquely named staging file and one atomic rename (see

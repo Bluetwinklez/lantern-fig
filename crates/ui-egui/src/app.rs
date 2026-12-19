@@ -55,6 +55,7 @@ impl FigApp {
             monitors: Vec::new(),
             restore: crate::restore::Restore::default(),
             pending_dialog: None,
+            pending_save_conflict: None,
             ui_context: None,
             automation_roots: None,
             #[cfg(not(target_arch = "wasm32"))]

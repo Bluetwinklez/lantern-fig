@@ -9,6 +9,8 @@
 name = "English"
 
 [ui]
+"Save conflict" = "Save conflict"
+"This file changed on disk or is being saved elsewhere. Save your changes to another file." = "This file changed on disk or is being saved elsewhere. Save your changes to another file."
 "Replace the original file?" = "Replace the original file?"
 "This file was repaired when it opened. Saving here will replace the original." = "This file was repaired when it opened. Saving here will replace the original."
 "% of all commits" = "% of all commits"

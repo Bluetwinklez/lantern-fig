@@ -449,6 +449,7 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     crate::windows::confirm_close(app, ctx);
     crate::windows::confirm_close_tab(app, ctx);
     app.show_repair_save(ctx);
+    app.show_save_conflict(ctx);
     crate::import_report::show_retry(app, ctx);
 }
 

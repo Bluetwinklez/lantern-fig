@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use base64::Engine as _;
 use egui::Context;
 use lantern_fig_doc::{ExportFormat, ExportSize, NodeId};
+use lantern_fig_engine::EngineError;
 use lantern_fig_engine::cmd::file::{CompletedNativeSave, PreparedNativeSave, export_bytes, export_ids};
 use lantern_fig_engine::file_access::Roots;
 use serde_json::{Value, json};
@@ -45,8 +46,8 @@ pub(crate) fn spawn_file_job<T: Send + 'static>(
 
 enum DoneSave {
     Control { id: Value, reply: Sender<ControlReply>, result: Result<CompletedNativeSave, String> },
-    Ui { result: Result<CompletedNativeSave, String>, save_as: bool },
-    Auto(Result<CompletedNativeSave, String>),
+    Ui { result: lantern_fig_engine::Result<CompletedNativeSave>, save_as: bool, uid: Option<u64>, roots: Option<Arc<Roots>> },
+    Auto(lantern_fig_engine::Result<CompletedNativeSave>),
 }
 
 struct QueuedSave {
@@ -110,7 +111,7 @@ fn finish(app: &mut FigApp, done: DoneSave) {
             let res = result.map(|saved| saved.commit(&mut app.session));
             let _ = reply.send(ControlReply { id, result: res });
         }
-        DoneSave::Ui { result: Ok(saved), save_as } => {
+        DoneSave::Ui { result: Ok(saved), save_as, .. } => {
             let r = saved.commit(&mut app.session);
             if save_as {
                 crate::dialogs::file_saved(app, &r);
@@ -118,7 +119,7 @@ fn finish(app: &mut FigApp, done: DoneSave) {
                 app.toast_saved(&r);
             }
         }
-        DoneSave::Ui { result: Err(err), .. } => app.show_error(err),
+        DoneSave::Ui { result: Err(err), uid, roots, .. } => show_save_error(app, err, uid, roots),
         DoneSave::Auto(Ok(saved)) => {
             let r = saved.commit_auto(&mut app.session);
             if r.get("warnings").is_some() {
@@ -158,8 +159,16 @@ pub(crate) fn waits_for_save(app: &FigApp, r: &ControlRequest) -> bool {
 }
 
 /// Write `prepared` (a panic is an error, so the save in flight always ends).
-fn write(prepared: PreparedNativeSave, roots: Option<&Arc<Roots>>) -> Result<CompletedNativeSave, String> {
-    lantern_fig_engine::file_access::confined(roots, || lantern_fig_engine::guard::run("file.save", || prepared.write())).map_err(|e| e.to_string())
+fn write(prepared: PreparedNativeSave, roots: Option<&Arc<Roots>>) -> lantern_fig_engine::Result<CompletedNativeSave> {
+    lantern_fig_engine::file_access::confined(roots, || lantern_fig_engine::guard::run("file.save", || prepared.write()))
+}
+
+fn show_save_error(app: &mut FigApp, err: EngineError, uid: Option<u64>, roots: Option<Arc<Roots>>) {
+    if matches!(err, EngineError::SaveConflict(_)) && let Some(uid) = uid {
+        app.offer_conflict_save_as(uid, roots);
+    } else {
+        app.show_error(err.to_string());
+    }
 }
 
 /// Spawn a background native save for the UI Save action (`Cmd/Ctrl+S`). Returns `true` if handled
@@ -181,6 +190,7 @@ pub(crate) fn spawn_ui_save(app: &mut FigApp, path: Option<&str>, confirm_repair
         }
         return true;
     }
+    let uid = app.session.docs.get(lantern_fig_engine::branches::file_tab(&app.session)).map(|d| d.uid);
     let prepared = lantern_fig_engine::file_access::confined(roots.as_ref(), || match path {
         Some(path) => PreparedNativeSave::prepare_as(&mut app.session, path, true),
         None => PreparedNativeSave::prepare(&mut app.session, &json!({"confirmRepair": confirm_repair})),
@@ -188,7 +198,7 @@ pub(crate) fn spawn_ui_save(app: &mut FigApp, path: Option<&str>, confirm_repair
     match prepared {
         Ok(Some(prepared)) => {
             let save_as = path.is_some();
-            match spawn_save(app, prepared, roots, move |result| DoneSave::Ui { result, save_as }) {
+            match spawn_save(app, prepared, roots.clone(), move |result| DoneSave::Ui { result, save_as, uid, roots }) {
                 Ok(()) => app.toast(crate::i18n::tr("Saving…")),
                 Err(err) => app.show_error(err.to_string()),
             }
@@ -196,7 +206,7 @@ pub(crate) fn spawn_ui_save(app: &mut FigApp, path: Option<&str>, confirm_repair
         }
         Ok(None) => false,
         Err(err) => {
-            app.show_error(err.to_string());
+            show_save_error(app, err, uid, roots);
             true
         }
     }
@@ -216,7 +226,7 @@ fn spawn_save(
     app: &mut FigApp,
     prepared: PreparedNativeSave,
     roots: Option<Arc<Roots>>,
-    done: impl FnOnce(Result<CompletedNativeSave, String>) -> DoneSave + Send + 'static,
+    done: impl FnOnce(lantern_fig_engine::Result<CompletedNativeSave>) -> DoneSave + Send + 'static,
 ) -> std::io::Result<()> {
     let tx = app.async_control.tx.clone();
     let repaint = app.ui_context.clone();
@@ -305,7 +315,8 @@ fn dispatch_save(app: &mut FigApp, ctx: &Context, r: ControlRequest) -> Option<C
             let reply_bg = reply.clone();
             let repaint = ctx.clone();
             let spawned = std::thread::Builder::new().name("lantern-fig-mcp-save".into()).stack_size(lantern_fig_render::RENDER_STACK).spawn(move || {
-                let _ = tx.send(DoneSave::Control { id: id_bg, reply: reply_bg, result: write(prepared, roots.as_ref()) });
+                let result = write(prepared, roots.as_ref()).map_err(|e| e.to_string());
+                let _ = tx.send(DoneSave::Control { id: id_bg, reply: reply_bg, result });
                 repaint.request_repaint();
             });
             match spawned {

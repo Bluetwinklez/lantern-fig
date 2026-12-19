@@ -570,6 +570,11 @@ pub(crate) struct PendingRepairSave {
     roots: Option<Arc<lantern_fig_engine::file_access::Roots>>,
 }
 
+pub(crate) struct PendingSaveConflict {
+    uid: u64,
+    roots: Option<Arc<lantern_fig_engine::file_access::Roots>>,
+}
+
 impl UiState {
     /// Opens the left panel; a narrow window shows it in place of the right one.
     pub fn open_left_panel(&mut self) {
@@ -1078,6 +1083,8 @@ pub struct FigApp {
     restore: restore::Restore,
     /// Native dialogs complete asynchronously so their modal event loop never re-enters winit.
     pending_dialog: Option<PendingDialog>,
+    /// A conflict can finish on the main window's thread while its tab is in another window.
+    pending_save_conflict: Option<PendingSaveConflict>,
     /// The latest UI context schedules the first poll and wakes the app when a dialog completes.
     ui_context: Option<egui::Context>,
     /// The automation roots the app was started with: every frame and control request runs

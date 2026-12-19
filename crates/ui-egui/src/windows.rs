@@ -536,7 +536,11 @@ pub(crate) fn confirm_close(app: &mut FigApp, ctx: &Context) {
     // A Save as this question started: once its dialog is answered, closing goes on if the file
     // was saved; cancelled or failed, the window stays open.
     if let Some(uid) = app.ui.close_after_save_as {
-        if app.pending_dialog.is_some() || app.ui.repair_save.is_some() || waiting_for_save(app) {
+        if app.pending_dialog.is_some()
+            || app.ui.repair_save.is_some()
+            || app.pending_save_conflict.as_ref().is_some_and(|p| p.uid == uid)
+            || waiting_for_save(app)
+        {
             return;
         }
         app.ui.close_after_save_as = None;
@@ -698,7 +702,11 @@ pub(crate) fn confirm_close_tab(app: &mut FigApp, ctx: &Context) {
             }
         }
         TabClose::AfterSaveAs(_) => {
-            if app.pending_dialog.is_some() || app.ui.repair_save.is_some() || waiting_for_save(app) {
+            if app.pending_dialog.is_some()
+                || app.ui.repair_save.is_some()
+                || app.pending_save_conflict.as_ref().is_some_and(|p| p.uid == uid)
+                || waiting_for_save(app)
+            {
                 return;
             }
             app.ui.close_tab = None;
