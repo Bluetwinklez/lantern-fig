@@ -704,6 +704,11 @@ pub(crate) fn save_native_file_carrying_stamped<Held>(
     } else {
         resolve_save_path(path)?
     };
+    // A native-looking alias can resolve to a JSON document. Check the path the writer will
+    // actually replace so a native save cannot put a ZIP archive there.
+    if dest.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+        return Err(EngineError::Disabled("file.save".into(), "the file's path ends in .json: choose Save as or pass `path`".into()));
+    }
     let mut refused = None;
     let mut lock = None;
     let check = || {

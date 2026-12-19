@@ -94,6 +94,57 @@ fn legacy_native_file_saves_as_lfig_and_round_trips() {
     assert_eq!(std::fs::read(&new).unwrap(), sibling);
 }
 
+#[test]
+fn saving_a_json_document_uses_save_as_and_leaves_the_source_parseable() {
+    let mut files = SaveFiles::new();
+    let source = files.path("design.JSON");
+    let native = files.path("design.lfig");
+    let original = Session::new();
+    let contents = lantern_fig_format::to_json(original.doc().unwrap()).unwrap();
+    let bytes = serde_json::to_vec_pretty(&contents).unwrap();
+    std::fs::write(&source, &bytes).unwrap();
+
+    let mut session = Session::empty();
+    session.execute("file.open", &json!({"path": source})).unwrap();
+    rect(&mut session, "Saved edit");
+    assert!(matches!(session.execute("file.save", &json!({})), Err(EngineError::Disabled(..))));
+    assert_eq!(session.ui_requests.last().unwrap().kind, "dialog.saveAs");
+    assert!(session.ds().unwrap().is_dirty());
+    assert!(session.execute("file.saveAs", &json!({"path": source, "overwrite": true})).is_err());
+    session.execute("file.saveAs", &json!({"path": native})).unwrap();
+
+    let saved_source = std::fs::read(&source).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&saved_source).unwrap(), contents);
+    assert_eq!(saved_source, bytes);
+    let mut reopened = Session::empty();
+    reopened.execute("file.open", &json!({"path": native})).unwrap();
+    assert!(reopened.doc().unwrap().nodes().any(|node| node.name == "Saved edit"));
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_through_a_native_alias_leaves_the_json_target_parseable() {
+    let mut files = SaveFiles::new();
+    let source = files.path("design.JSON");
+    let alias = files.path("design.lfig");
+    let original = Session::new();
+    let contents = lantern_fig_format::to_json(original.doc().unwrap()).unwrap();
+    let bytes = serde_json::to_vec_pretty(&contents).unwrap();
+    std::fs::write(&source, &bytes).unwrap();
+    std::os::unix::fs::symlink(&source, &alias).unwrap();
+
+    let mut session = Session::empty();
+    session.execute("file.open", &json!({"path": alias})).unwrap();
+    rect(&mut session, "Unsaved edit");
+    let error = session.execute("file.save", &json!({})).unwrap_err();
+    assert!(error.to_string().contains("choose Save as"));
+    assert!(session.ds().unwrap().is_dirty());
+    let saved_source = std::fs::read(&source).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&saved_source).unwrap(), contents);
+    assert_eq!(saved_source, bytes);
+    assert!(std::fs::symlink_metadata(&alias).unwrap().file_type().is_symlink());
+}
+
 fn assert_versions_unchanged(after: &[Version], before: &[Version]) {
     assert_eq!(after.len(), before.len());
     for (after, before) in after.iter().zip(before) {

@@ -18,7 +18,7 @@
 //!   download service; in host mode nothing reaches the browser's downloads. `saveAs` says whether
 //!   the file becomes the document's file ([`crate::hostmode::save_as`]):
 //!   - A Save of the file the host opened, under its own name: `false`.
-//!   - A document file (`.figcraft` or `.json`, the formats `file.save` and `file.saveAs` write)
+//!   - A document file (`.lfig` or `.figcraft`, the formats `file.save` and `file.saveAs` write)
 //!     under a name the host didn't open — Save As, or a Save of a document the host never sent
 //!     (an untitled one): `true`. It becomes the document's file; the next Save sends its name
 //!     with `false`. Names compare without case.

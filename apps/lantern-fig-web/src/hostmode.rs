@@ -6,16 +6,6 @@
 /// The file name used when an open request carries no usable one.
 pub const DEFAULT_OPEN_NAME: &str = "Untitled.lfig";
 
-/// The extensions of files that can be a document's own file: the formats `file.save` and
-/// `file.saveAs` write (`file.open` opens these as native documents). A `.fig` file is an export
-/// copy instead, and so is everything else the app hands over (rendered images, SVG, PDF,
-/// variables).
-const DOC_EXTS: &[&str] = &["lfig", "figcraft", "json"];
-
-/// The suffix `variable.export`'s downloads carry: a `.json` that is a variables sidecar, not a
-/// document, so its extension alone can't tell the `saveAs` decision.
-const VARIABLES_SIDECAR: &str = ".variables.json";
-
 /// The name `lantern-web-host` gives an open request that carries no usable one (it cleans a host's
 /// name and falls back to this).
 const NAMELESS: &str = "document";
@@ -29,19 +19,14 @@ pub fn open_name(name: &str) -> String {
 /// Whether the file `name` becomes the document's own file when handed over (`saveAs: true`),
 /// given the file the host opened (`None`: the host never sent one). The rule:
 ///
-/// - A document file (`.lfig`, `.figcraft` or `.json`, [`DOC_EXTS`]'s formats) under a name the host didn't
+/// - A document file (`.lfig` or `.figcraft`) under a name the host didn't
 ///   open — Save As, or a Save of a document the host never sent — is the document's new file:
 ///   `true`. Names compare without case.
 /// - A Save of the host's own file under its name is not: `false`.
-/// - Everything else is a copy or export that never becomes the document — rendered images, SVG,
-///   PDF, `.fig` copies, variables — and the variables sidecar counts as one whatever its `.json`
-///   extension says: `false`.
+/// - Copies and exports, including JSON downloads and variables sidecars: `false`.
 pub fn save_as(name: &str, host_file: Option<&str>) -> bool {
-    if name.to_ascii_lowercase().ends_with(VARIABLES_SIDECAR) {
-        return false;
-    }
     let ext = std::path::Path::new(name).extension().and_then(std::ffi::OsStr::to_str);
-    if !ext.is_some_and(|e| DOC_EXTS.iter().any(|x| x.eq_ignore_ascii_case(e))) {
+    if !ext.is_some_and(lantern_fig_format::is_native_extension) {
         return false;
     }
     match host_file {
@@ -72,14 +57,17 @@ mod tests {
     fn a_new_document_file_is_save_as() {
         assert!(save_as("Poster.lfig", Some("Poster.figcraft")));
         assert!(!save_as("poster.LFIG", Some("Poster.lfig")));
-        assert!(save_as("Poster.json", Some("Poster.figcraft")), "the other format a document's file takes");
+        assert!(save_as("Poster 2.FIGCRAFT", Some("Poster.figcraft")), "a new legacy-format file is Save As");
         assert!(save_as("Untitled.lfig", None), "the host never sent a file");
         assert!(save_as("Poster.figcraft", Some("design.json")), "the opened .json saved as .figcraft is a new file");
     }
 
     #[test]
     fn copies_and_exports_never_become_the_document_s_file() {
-        for name in ["Poster.png", "Poster@2x.jpg", "Poster.svg", "Poster.pdf", "Poster.fig", "Poster.csv", "Poster.variables.css"] {
+        for name in [
+            "Poster.png", "Poster@2x.jpg", "Poster.svg", "Poster.pdf", "Poster.fig", "Poster.csv", "Poster.variables.css", "Poster.json",
+            "Poster.JSON",
+        ] {
             assert!(!save_as(name, Some("Poster.figcraft")), "{name} is a copy");
             assert!(!save_as(name, None), "{name} is a copy even without a host file");
         }
