@@ -84,6 +84,34 @@ fn concurrent_savers_of_one_file_never_interleave() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+#[cfg(unix)]
+#[test]
+fn saving_through_a_symlink_updates_the_target() {
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    let d = dir("save-through-link");
+    let target_dir = d.join("target");
+    std::fs::create_dir(&target_dir).unwrap();
+    let target = target_dir.join("document.lfig");
+    let link = d.join("legacy.figcraft");
+    let relative_target = Path::new("target/document.lfig");
+    save_file(&Document::new("Original"), &target, None).unwrap();
+    symlink(relative_target, &link).unwrap();
+    assert_eq!(crate::load_file(&link).unwrap().0.name, "Original");
+
+    save_file(&Document::new("Streamed"), &link, None).unwrap();
+    assert_eq!(std::fs::read_link(&link).unwrap(), relative_target);
+    assert_eq!(crate::load_file(&target).unwrap().0.name, "Streamed");
+
+    let bytes = crate::save_bytes(&Document::new("Buffered"), None).unwrap();
+    write_file_atomic(&link, &bytes).unwrap();
+    assert_eq!(std::fs::read_link(&link).unwrap(), relative_target);
+    assert_eq!(crate::load_file(&target).unwrap().0.name, "Buffered");
+    assert_eq!(crate::load_file(&link).unwrap().0.name, "Buffered");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn a_failed_write_leaves_the_destination_alone_and_cleans_up() {
     let d = dir("failure");

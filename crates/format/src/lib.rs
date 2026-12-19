@@ -50,7 +50,9 @@ pub use density::{pixel_density, placed_size};
 pub use image_store::{DEFAULT_ENCODED_CACHE_BYTES, ZipImageStore};
 pub use library::{is_valid_library_id, read_library, read_library_within};
 #[cfg(not(target_arch = "wasm32"))]
-pub use streaming_save::{collect_live_images, collect_live_images_carrying, save_file_carrying, save_file_private, save_file_with_history};
+pub use streaming_save::{
+    collect_live_images, collect_live_images_carrying, save_file_carrying, save_file_carrying_resolved, save_file_private, save_file_with_history,
+};
 
 mod compact;
 mod density;
@@ -1092,7 +1094,7 @@ fn read_branches<R: std::io::Read + std::io::Seek>(
     out
 }
 
-/// Save atomically: stream to a sibling staging file next to `path`, then rename over it.
+/// Save atomically: stream to a sibling staging file next to the resolved destination, then rename over it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_file(doc: &Document, path: &std::path::Path, thumbnail_png: Option<&[u8]>) -> Result<(), FormatError> {
     save_file_with_history(doc, path, thumbnail_png, &[], &[], &[], || Ok(()))?;
@@ -1101,7 +1103,7 @@ pub fn save_file(doc: &Document, path: &std::path::Path, thumbnail_png: Option<&
 
 /// Write `bytes` to `path` through a staging file and one atomic rename, so a reader of `path`
 /// sees either the previous file or the complete new one, never a partial write. The staging file
-/// is a uniquely named sibling (`<path>.tmp-lantern-fig-<process id>-<counter>`) created exclusively
+/// is a uniquely named sibling of the resolved destination, created exclusively
 /// (`create_new`) and written through its own handle: a file or symlink that already exists at a
 /// staging name is never truncated or followed, and separate writers (also of separate processes)
 /// never share a staging file. On failure only the staging file this call created is removed, and
@@ -1110,13 +1112,37 @@ pub fn save_file(doc: &Document, path: &std::path::Path, thumbnail_png: Option<&
 /// `MOVEFILE_REPLACE_EXISTING` on Windows).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_file_atomic_resolved(&resolve_save_destination(path)?, bytes)
+}
+
+/// Write atomically to a destination already resolved by the caller's file-access policy.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_file_atomic_resolved(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     write_file_atomic_with_sync(path, bytes, false, std::fs::File::sync_all)
 }
 
 /// Like [`write_file_atomic`], with owner-only access on Unix from the first byte.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_file_atomic_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_file_atomic_with_sync(path, bytes, true, std::fs::File::sync_all)
+    write_file_atomic_with_sync(&resolve_save_destination(path)?, bytes, true, std::fs::File::sync_all)
+}
+
+/// Resolve an existing destination before staging. A new file keeps its requested path.
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_save_destination(path: &std::path::Path) -> std::io::Result<std::borrow::Cow<'_, std::path::Path>> {
+    use std::borrow::Cow;
+    use std::io::ErrorKind::NotFound;
+
+    match std::fs::canonicalize(path) {
+        Ok(target) => Ok(Cow::Owned(target)),
+        Err(e) if e.kind() == NotFound => match std::fs::symlink_metadata(path) {
+            Err(metadata_error) if metadata_error.kind() == NotFound => Ok(Cow::Borrowed(path)),
+            Err(metadata_error) => Err(metadata_error),
+            // The entry may have appeared since canonicalize. A dangling link still fails.
+            Ok(_) => std::fs::canonicalize(path).map(Cow::Owned),
+        },
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

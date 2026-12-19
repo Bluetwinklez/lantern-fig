@@ -1,7 +1,9 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 use std::path::Path;
 
-use super::load::{ext, file_stem, write};
+use super::load::{ext, file_stem};
+#[cfg(target_arch = "wasm32")]
+use super::load::write;
 use super::open::remember;
 use super::*;
 
@@ -119,10 +121,19 @@ impl FileSnapshot {
         refuse_dropping_images(ds, path)?;
         refuse_unconfirmed_repair(ds, path, false)?;
         #[cfg(not(target_arch = "wasm32"))]
-        let _lock = crate::file_access::lock_save_destination(&crate::file_access::allow(path, crate::file_access::Access::Write)?)?;
-        refuse_overwriting_changes(ds.on_disk.as_ref(), path)?;
-        write(path, bytes)?;
-        ds.note_disk_save(crate::library::stat(path).ok());
+        {
+            let target = crate::file_access::resolve_save_path(Path::new(path))?;
+            let _lock = crate::file_access::lock_save_destination(&target)?;
+            refuse_overwriting_changes(ds.on_disk.as_ref(), &target)?;
+            crate::file_access::write_resolved(&target, bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+            ds.note_disk_save(crate::file_access::stamp(&target).ok());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            refuse_overwriting_changes(ds.on_disk.as_ref(), path)?;
+            write(path, bytes)?;
+            ds.note_disk_save(crate::library::stat(path).ok());
+        }
         Ok(self.saved_as_of(s))
     }
 
@@ -408,15 +419,14 @@ impl PreparedNativeSave {
     /// Render the thumbnail and write the file atomically (any thread).
     pub fn write(self) -> Result<CompletedNativeSave> {
         let (doc_to_save, thumb) = self.snapshot.prepared(Some(&self.path));
-        let destination = crate::file_access::allow(&self.path, crate::file_access::Access::Write)?;
-        let (written, on_disk) = crate::file_access::save_native_file_carrying_stamped(
-            &destination,
+        let (written, on_disk, destination) = crate::file_access::save_native_file_carrying_stamped(
+            &self.path,
             &doc_to_save,
             thumb.as_deref(),
             (self.snapshot.versions.as_slice(), self.snapshot.branches.as_slice(), &self.snapshot.carried),
             &self.extra_stores,
             self.create_only,
-            || {
+            |target| {
                 // Held through the rename: a revert or close waits for it, or shuts the gate first.
                 let open = self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if !*open {
@@ -425,7 +435,7 @@ impl PreparedNativeSave {
                         file_stem(&self.path)
                     )));
                 }
-                refuse_overwriting_changes(self.on_disk.as_ref(), &destination)?;
+                refuse_overwriting_changes(self.on_disk.as_ref(), target)?;
                 Ok(open)
             },
         )?;

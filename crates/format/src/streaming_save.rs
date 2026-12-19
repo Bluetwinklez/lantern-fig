@@ -136,10 +136,10 @@ fn create_staging(path: &Path, private: bool) -> std::io::Result<(PathBuf, File)
     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free staging name next to the file"))
 }
 
-/// Write a `.figcraft` archive with history and branches directly to `path` via a sibling
-/// staging file and atomic rename, streaming image members without buffering the archive in
-/// memory. `before_replace` runs once the archive is written, right before it replaces `path`: an
-/// error leaves `path` alone, and what it returns (a lock) is held until `path` was replaced.
+/// Write a `.figcraft` archive with history and branches through a staging file beside the
+/// resolved destination. Image members are streamed without buffering the archive in memory.
+/// `before_replace` runs once the archive is written, right before the atomic rename. An error
+/// leaves the destination alone. The return value (a lock) is held through the rename.
 /// Returns the final archive size in bytes.
 pub fn save_file_with_history<Held>(
     doc: &Document,
@@ -168,6 +168,29 @@ pub fn save_file_carrying<Held>(
     create_only: bool,
     before_replace: impl FnOnce() -> Result<Held, FormatError>,
 ) -> Result<u64, FormatError> {
+    // A create-only save must fail if the requested name is occupied, even by a symlink.
+    let destination = if create_only {
+        std::borrow::Cow::Borrowed(path)
+    } else {
+        crate::resolve_save_destination(path).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?
+    };
+    save_file_carrying_resolved(doc, &destination, thumbnail_png, versions, branches, carried, extra_stores, create_only, before_replace)
+}
+
+/// Like [`save_file_carrying`], using the destination already resolved by the caller's file-access
+/// policy so staging and replacement use the path the caller checked.
+#[allow(clippy::too_many_arguments)]
+pub fn save_file_carrying_resolved<Held>(
+    doc: &Document,
+    path: &Path,
+    thumbnail_png: Option<&[u8]>,
+    versions: &[Version],
+    branches: &[Branch],
+    carried: &Carried,
+    extra_stores: &[Arc<dyn ImageLoader>],
+    create_only: bool,
+    before_replace: impl FnOnce() -> Result<Held, FormatError>,
+) -> Result<u64, FormatError> {
     save_file_inner(doc, path, thumbnail_png, (versions, branches, carried), extra_stores, before_replace, false, create_only)
 }
 
@@ -179,7 +202,8 @@ pub fn save_file_private(
     branches: &[Branch],
     carried: &Carried,
 ) -> Result<u64, FormatError> {
-    save_file_inner(doc, path, None, (versions, branches, carried), &[], || Ok(()), true, false)
+    let destination = crate::resolve_save_destination(path).map_err(|e| FormatError::Io(format!("{}: {e}", path.display())))?;
+    save_file_inner(doc, &destination, None, (versions, branches, carried), &[], || Ok(()), true, false)
 }
 
 #[allow(clippy::too_many_arguments)]

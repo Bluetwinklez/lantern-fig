@@ -682,8 +682,8 @@ pub fn save_native_file_carrying<Held>(
     create_only: bool,
     before_replace: impl FnOnce() -> Result<Held>,
 ) -> Result<u64> {
-    save_native_file_carrying_stamped(path, doc, thumbnail_png, (versions, branches, carried), extra_stores, create_only, before_replace)
-        .map(|(bytes, _)| bytes)
+    save_native_file_carrying_stamped(path, doc, thumbnail_png, (versions, branches, carried), extra_stores, create_only, |_| before_replace())
+        .map(|(bytes, _, _)| bytes)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -694,17 +694,23 @@ pub(crate) fn save_native_file_carrying_stamped<Held>(
     (versions, branches, carried): (&[lantern_fig_format::Version], &[lantern_fig_format::Branch], &lantern_fig_format::Carried),
     extra_stores: &[Arc<dyn lantern_fig_doc::ImageLoader>],
     create_only: bool,
-    before_replace: impl FnOnce() -> Result<Held>,
-) -> Result<(u64, Option<Stamp>)> {
+    before_replace: impl FnOnce(&Path) -> Result<Held>,
+) -> Result<(u64, Option<Stamp>, PathBuf)> {
     let path = path.as_ref();
-    let dest = allow(path, Access::Write)?;
+    // Confined paths are resolved by allow. Resolve unconfined overwrites too, so the
+    // sidecar lock, stamp check and rename use the same destination when saving through a link.
+    let dest = if create_only {
+        allow(path, Access::Write)?
+    } else {
+        resolve_save_path(path)?
+    };
     let mut refused = None;
     let mut lock = None;
     let check = || {
         lock_save_destination(&dest)
             .and_then(|held| {
                 lock = Some(held);
-                before_replace()
+                before_replace(&dest)
             })
             .map_err(|e| {
                 let format_error = lantern_fig_format::FormatError::Io(e.to_string());
@@ -712,12 +718,22 @@ pub(crate) fn save_native_file_carrying_stamped<Held>(
                 format_error
             })
     };
-    let written = lantern_fig_format::save_file_carrying(doc, &dest, thumbnail_png, versions, branches, carried, extra_stores, create_only, check);
+    let written =
+        lantern_fig_format::save_file_carrying_resolved(doc, &dest, thumbnail_png, versions, branches, carried, extra_stores, create_only, check);
     // The refusal keeps its own error, not the format crate's wording of it.
     let bytes = refused.map_or_else(|| written.map_err(|e| EngineError::Other(e.to_string())), Err)?;
     let saved_stamp = stamp(&dest).ok();
     drop(lock);
-    Ok((bytes, saved_stamp))
+    Ok((bytes, saved_stamp, dest))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resolve_save_path(path: &Path) -> Result<PathBuf> {
+    if current().is_some() {
+        allow(path, Access::Write)
+    } else {
+        resolve(path).map_err(|e| EngineError::Other(format!("{}: {e}", path.display())))
+    }
 }
 
 /// Lock the destination's name, which stays stable when the document is atomically replaced.
@@ -759,19 +775,22 @@ pub(crate) fn lock_save_destination(dest: &Path) -> Result<std::fs::File> {
 
 /// Write `bytes` to `path` through a uniquely named staging file and one atomic rename (see
 /// [`lantern_fig_format::write_file_atomic`]).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write(path: impl AsRef<Path>, bytes: &[u8]) -> Result<()> {
     let path = path.as_ref();
-    write_atomic(&allow(path, Access::Write)?, bytes).map_err(io(path))
+    write_resolved(&resolve_save_path(path)?, bytes).map_err(io(path))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    lantern_fig_format::write_file_atomic(path, bytes)
+pub(crate) fn write_resolved(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    lantern_fig_format::write_file_atomic_resolved(path, bytes)
 }
 
 #[cfg(target_arch = "wasm32")]
-fn write_atomic(_: &Path, _: &[u8]) -> std::io::Result<()> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no file system in the browser"))
+pub fn write(path: impl AsRef<Path>, _: &[u8]) -> Result<()> {
+    let path = path.as_ref();
+    allow(path, Access::Write)?;
+    Err(io(path)(std::io::Error::new(std::io::ErrorKind::Unsupported, "no file system in the browser")))
 }
 
 /// A file's saved generation. Identity distinguishes atomic replacements made within the same
