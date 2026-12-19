@@ -726,6 +726,9 @@ impl<'a> Exporter<'a> {
         let center = world * Point::new(w / 2.0, h / 2.0);
         let mut shape = self.base_shape(&pid, &node.name, typ, center.x - w / 2.0, center.y - h / 2.0, w, h, linear);
         if matches!(typ, "path" | "bool") {
+            if matches!(node.kind, NodeKind::Star { .. } | NodeKind::Polygon { .. }) {
+                self.warn(format!("{} '{}' was exported as a path, losing its shape parameters", node.kind.label(), node.name));
+            }
             let path = self.world_outline(id, 0);
             if let Some(obj) = shape.as_object_mut() {
                 obj.insert("content".into(), path_content(&path));

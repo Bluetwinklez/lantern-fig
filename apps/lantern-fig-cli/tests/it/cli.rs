@@ -17,6 +17,68 @@ fn tmp(name: &str) -> std::path::PathBuf {
     d
 }
 
+#[test]
+fn convert_defaults_to_first_non_divider_page_and_accepts_a_page_name() {
+    use lantern_fig_doc::{Document, NodeKind};
+
+    let dir = tmp("convert-pages");
+    let mut doc = Document::new("Pages");
+    let divider = doc.first_page().unwrap();
+    doc.node_mut(divider).unwrap().name = "- Divider".into();
+    let first = doc.add_page("First drawing");
+    let second = doc.add_page("Second drawing");
+    doc.create(first, NodeKind::Rectangle, "First", 0.0, 0.0, 40.0, 30.0).unwrap();
+    doc.create(second, NodeKind::Rectangle, "Second", 0.0, 0.0, 60.0, 20.0).unwrap();
+    doc.current_page = Some(doc.add_page("Empty"));
+    std::fs::write(dir.join("source.figcraft"), lantern_fig_format::save_bytes(&doc, None).unwrap()).unwrap();
+
+    for (args, bounds) in [
+        (&["convert", "source.figcraft", "default.svg"][..], "0 0 40 30"),
+        (&["convert", "source.figcraft", "named.svg", "--page", "second drawing"][..], "0 0 60 20"),
+    ] {
+        let output = bin().current_dir(&dir).arg("--no-system-fonts").args(args).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let svg = std::fs::read_to_string(dir.join(args[2])).unwrap();
+        assert!(svg.contains(&format!(r#"viewBox="{bounds}""#)), "{svg}");
+    }
+    let output = bin().current_dir(&dir).args(["convert", "source.figcraft", "missing.svg", "--page", "Missing"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no page named `Missing`"));
+    assert!(!dir.join("missing.svg").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn convert_reports_star_and_polygon_paths_and_refuses_them_in_strict_mode() {
+    use lantern_fig_doc::{Document, NodeKind};
+
+    let dir = tmp("convert-shape-loss");
+    let mut doc = Document::new("Shapes");
+    let page = doc.first_page().unwrap();
+    doc.create(page, NodeKind::Star { count: 5, inner_ratio: 0.4 }, "Badge", 0.0, 0.0, 40.0, 40.0).unwrap();
+    doc.create(page, NodeKind::Polygon { count: 6 }, "Tile", 50.0, 0.0, 40.0, 40.0).unwrap();
+    std::fs::write(dir.join("source.lfig"), lantern_fig_format::save_bytes(&doc, None).unwrap()).unwrap();
+
+    let convert = |extra: &[&str]| {
+        bin().current_dir(&dir).args(["--no-system-fonts", "convert", "source.lfig", "out.penpot"]).args(extra).output().unwrap()
+    };
+    let strict = convert(&["--strict"]);
+    let notes = String::from_utf8_lossy(&strict.stderr);
+    assert_eq!(strict.status.code(), Some(1), "{notes}");
+    assert!(notes.contains("--strict"), "{notes}");
+    assert!(!dir.join("out.penpot").exists());
+
+    let normal = convert(&[]);
+    let warnings = String::from_utf8_lossy(&normal.stderr);
+    assert!(normal.status.success(), "{warnings}");
+    assert!(dir.join("out.penpot").is_file());
+    for loss in ["Star 'Badge' was exported as a path", "Polygon 'Tile' was exported as a path"] {
+        assert!(notes.contains(loss), "{notes}");
+        assert!(warnings.contains(&format!("note: {loss}")), "{warnings}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Conversion and image commands must report the Penpot loader's notes too.
 #[test]
 fn penpot_import_notes_reach_convert_export_and_render() {

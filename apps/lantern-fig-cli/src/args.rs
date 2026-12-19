@@ -186,6 +186,9 @@ pub struct ConvertArgs {
     /// The file to write; its extension picks the format
     #[arg(value_name = "OUT")]
     pub output: String,
+    /// The page for SVG, raster or PDF output (default the first non-divider page)
+    #[arg(long, value_name = "NAME")]
+    pub page: Option<String>,
     /// Allow OUT to be the file IN, replacing it
     #[arg(long)]
     pub in_place: bool,

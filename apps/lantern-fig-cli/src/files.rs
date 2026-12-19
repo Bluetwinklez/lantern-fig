@@ -499,7 +499,7 @@ fn refuse_dropping_images_from_script(input: Option<(&str, usize)>, active: &lan
     Ok(())
 }
 
-pub fn convert(input: &str, out: &str, strict: bool, io: &mut Io) -> CliResult<i32> {
+pub fn convert(input: &str, out: &str, page: Option<&str>, strict: bool, io: &mut Io) -> CliResult<i32> {
     let (loaded, _) = lantern_fig_engine::cmd::file::load_path(input, None).map_err(|e| CliError::Failed(format!("can't open {input}: {e}")))?;
     refuse_dropping_images(input, out, loaded.images_past_budget)?;
     if ext(input) == "penpot" {
@@ -508,11 +508,7 @@ pub fn convert(input: &str, out: &str, strict: bool, io: &mut Io) -> CliResult<i
         }
     }
     let doc = &loaded.doc;
-    let page = doc
-        .current_page
-        .filter(|p| doc.pages.contains(p))
-        .or_else(|| doc.first_page())
-        .ok_or_else(|| CliError::Failed("the document has no pages".into()))?;
+    let page = page_named(doc, page)?;
     write_doc_carrying(doc, page, out, strict, (loaded.versions.as_slice(), loaded.branches.as_slice(), &loaded.carried), io)?;
     outln!(io, "{out}");
     Ok(0)
@@ -792,14 +788,14 @@ mod tests {
         for (from, to) in [("a.lfig", "b.lfig"), ("old.figcraft", "new.lfig")] {
             let (from, to) = (dir.join(from), dir.join(to));
             write_doc_with_history(&doc, page, from.to_str().unwrap(), false, (&versions, &[]), io!()).unwrap();
-            convert(from.to_str().unwrap(), to.to_str().unwrap(), true, io!()).unwrap();
+            convert(from.to_str().unwrap(), to.to_str().unwrap(), None, true, io!()).unwrap();
             let (loaded, _) = lantern_fig_engine::cmd::file::load_path(to.to_str().unwrap(), None).unwrap();
             assert_eq!(loaded.versions.len(), 1, "{to:?}");
             assert_eq!(loaded.versions[0].id, "v1");
         }
         let same = dir.join("a.lfig");
         let same = same.to_str().unwrap();
-        convert(same, same, false, io!()).unwrap();
+        convert(same, same, None, false, io!()).unwrap();
         let (loaded, _) = lantern_fig_engine::cmd::file::load_path(same, None).unwrap();
         assert_eq!(loaded.versions.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();

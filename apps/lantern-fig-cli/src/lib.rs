@@ -110,7 +110,7 @@ fn dispatch(cli: Cli, io: &mut Io) -> CliResult<i32> {
             };
             confined(&a.roots, || files::export(&a.file, &a.out, &target, io))
         }
-        Command::Convert(a) => confined(&a.roots, || files::convert(&a.input, &a.output, a.strict, io)),
+        Command::Convert(a) => confined(&a.roots, || files::convert(&a.input, &a.output, a.page.as_deref(), a.strict, io)),
         Command::Render(a) => confined(&a.roots, || files::render(&a.file, &a.out, a.scale.scale, a.page.as_deref(), io)),
         Command::Run(a) => confined(&a.roots, || files::run_script(&a.script, a.input.as_deref(), a.out.as_deref(), a.strict, io)),
         Command::Commands(a) => {

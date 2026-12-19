@@ -220,7 +220,7 @@ lantern-fig-cli export app.lfig -o poster.pdf --node "Poster" --bleed 3mm --crop
 lantern-fig-cli export app.lfig -o handoff.fig
 ```
 
-### `convert <in> <out> [--in-place] [--strict]`
+### `convert <in> <out> [--page NAME] [--in-place] [--strict]`
 
 By extension. Inputs: `.lfig`, legacy `.figcraft`, `.json` (Lantern Fig or REST API file JSON), `.fig` (best effort), `.sketch` (Sketch 48 or newer, best effort),
 `.xd` (Adobe XD, best effort), `.penpot` (Penpot 2.x archive, best effort), `.svg` (an editable frame: groups,
@@ -228,9 +228,12 @@ shapes, text, gradients, masks and effects; `info` lists what it left out as `no
 (an image layer), camera raw files (`.rw2`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.raf`, `.orf`, `.dng` and the other
 containers lantern-raw reads: an image layer of the picture developed with the camera's as-shot white balance and a
 neutral tone curve; the document keeps that picture, not the raw file). Outputs: `.lfig`, `.json` (Lantern Fig JSON, pretty-printed), `.svg`,
-`.png/.jpg/.webp` (the current page rendered at 1x with its background), `.pdf` (the current page's
+`.png/.jpg/.webp` (the selected page rendered at 1x with its background), `.pdf` (the selected page's
 frames, one page each), `.fig` (the whole file, experimental, as `export --format fig`), `.penpot`
 (the whole file as a Penpot 2.x archive, as `export --format penpot`).
+
+SVG, raster and PDF outputs use the first non-divider page by default. Use `--page NAME` to select
+another page. Whole-document outputs still include every page.
 
 When converting from a `.penpot` file, import warnings are printed to stderr as `note:` lines.
 `--strict` refuses to write a `.fig` or `.penpot` `<out>` that would leave out or change content,
