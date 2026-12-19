@@ -100,6 +100,7 @@ pub(super) fn load_path_with_budget(path: &str, variables: Option<&Value>, highe
             loaded.doc.name = file_stem(path);
         }
         let notes = crate::components::break_component_cycles(&mut loaded.doc);
+        loaded.repaired |= !notes.is_empty();
         loaded.issues.extend(notes);
         crate::library::resolve_links(&mut loaded.doc, path);
         return Ok((loaded, false, false));
@@ -124,6 +125,7 @@ pub(super) fn load_with(
 ) -> Result<(lantern_fig_format::Loaded, bool, bool)> {
     let (mut loaded, rest, retryable) = load_any(bytes, name_hint, variables, images, higher)?;
     let notes = crate::components::break_component_cycles(&mut loaded.doc);
+    loaded.repaired |= !notes.is_empty();
     loaded.issues.extend(notes);
     Ok((loaded, rest, retryable))
 }

@@ -165,7 +165,10 @@ fn write(prepared: PreparedNativeSave, roots: Option<&Arc<Roots>>) -> Result<Com
 /// Spawn a background native save for the UI Save action (`Cmd/Ctrl+S`). Returns `true` if handled
 /// (either spawned or failed with an error toast), or `false` to fall back to synchronous save /
 /// Save As dialog.
-pub(crate) fn spawn_ui_save(app: &mut FigApp, path: Option<&str>) -> bool {
+pub(crate) fn spawn_ui_save(app: &mut FigApp, path: Option<&str>, confirm_repair: bool) -> bool {
+    if path.is_none() && !confirm_repair && app.ask_before_replacing_repaired_file() {
+        return true;
+    }
     let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
     if app.async_control.has_in_flight() {
         if let Ok(uid) = app.session.ds().map(|d| d.uid) {
@@ -179,8 +182,8 @@ pub(crate) fn spawn_ui_save(app: &mut FigApp, path: Option<&str>) -> bool {
         return true;
     }
     let prepared = lantern_fig_engine::file_access::confined(roots.as_ref(), || match path {
-        Some(path) => PreparedNativeSave::prepare_as(&mut app.session, path),
-        None => PreparedNativeSave::prepare(&mut app.session, &json!({})),
+        Some(path) => PreparedNativeSave::prepare_as(&mut app.session, path, true),
+        None => PreparedNativeSave::prepare(&mut app.session, &json!({"confirmRepair": confirm_repair})),
     });
     match prepared {
         Ok(Some(prepared)) => {

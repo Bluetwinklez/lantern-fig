@@ -111,14 +111,14 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "file.save",
             "Save",
-            "{path?, overwrite?} Save .lfig or .figcraft (a bare name gets .lfig). Pass overwrite: true to replace another file or changes made on disk. Programmatic saves need a path the first time. Use file.export for .fig copies.",
+            "{path?, overwrite?, confirmRepair?} Save .lfig or .figcraft (a bare name gets .lfig). Pass overwrite: true to replace another file or changes made on disk. Pass confirmRepair: true to replace the original after repairs. Programmatic saves need a path the first time. Use file.export for .fig copies.",
             false,
             save
         ),
         spec!(
             "file.saveAs",
             "Save as",
-            "{path | data: true, overwrite?} Save .lfig or .figcraft (a bare name gets .lfig). Pass overwrite: true to replace another file or changes made on disk. With data: true and no path, return base64 data and a name for download.",
+            "{path | data: true, overwrite?, confirmRepair?} Save .lfig or .figcraft (a bare name gets .lfig). Pass overwrite: true to replace another file or changes made on disk. Pass confirmRepair: true to replace the original after repairs. With data: true and no path, return base64 data and a name for download.",
             false,
             save_as
         ),

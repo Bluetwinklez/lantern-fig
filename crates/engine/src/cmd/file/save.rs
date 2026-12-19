@@ -117,6 +117,7 @@ impl FileSnapshot {
         };
         let path = self.path.as_deref().ok_or(EngineError::NoDocument)?;
         refuse_dropping_images(ds, path)?;
+        refuse_unconfirmed_repair(ds, path, false)?;
         refuse_overwriting_changes(ds.on_disk.as_ref(), path)?;
         write(path, bytes)?;
         ds.note_disk_save();
@@ -177,6 +178,16 @@ fn refuse_dropping_images(ds: &DocState, path: &str) -> Result<()> {
     }
 }
 
+fn refuse_unconfirmed_repair(ds: &DocState, path: &str, confirmed: bool) -> Result<()> {
+    if !confirmed && ds.replaces_repaired_file(path) {
+        return Err(EngineError::Other(format!(
+            "{} was repaired when opened. Save under another name or pass `confirmRepair: true` to replace the original.",
+            file_stem(path)
+        )));
+    }
+    Ok(())
+}
+
 /// Saving over the tab's own file would lose what another app wrote to it since (#1330).
 fn refuse_overwriting_changes(on_disk: Option<&crate::library::Stamp>, path: &str) -> Result<()> {
     match (on_disk, crate::library::stat(path)) {
@@ -210,9 +221,16 @@ pub(super) fn color_profile(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Native saves act on the current document. Invalid destinations and pending choices leave the preview open.
 pub(crate) fn save_ends_preview(s: &Session, cmd: &str, p: &Value) -> bool {
-    let path =
-        string(p, "path").or_else(|| if cmd == "file.save" { s.docs.get(crate::branches::file_tab(s)).and_then(|ds| ds.path.clone()) } else { None });
-    path.map_or_else(|| cmd == "file.saveAs" && wants_data(p), |path| native_target(&path).is_ok())
+    let ds = s.docs.get(crate::branches::file_tab(s));
+    let path = string(p, "path").or_else(|| if cmd == "file.save" { ds.and_then(|d| d.path.clone()) } else { None });
+    path.map_or_else(
+        || cmd == "file.saveAs" && wants_data(p),
+        |path| native_target(&path).is_ok_and(|path| repair_confirmed(p) || !ds.is_some_and(|d| d.replaces_repaired_file(&path))),
+    )
+}
+
+fn repair_confirmed(p: &Value) -> bool {
+    p.get("confirmRepair").and_then(Value::as_bool) == Some(true)
 }
 
 /// `file.saveAs` asked for the file's bytes instead of a path to write (the browser's download).
@@ -223,7 +241,7 @@ fn wants_data(p: &Value) -> bool {
 /// Save the file of the active tab (the main file for a branch tab, with its branches).
 /// Without a path the file comes back as base64 `data` for the caller to deliver (#969). Saved
 /// to another file, the document takes that file's name, as its tab does.
-fn save_to(s: &mut Session, path: Option<String>, overwrite: bool) -> Result<Value> {
+fn save_to(s: &mut Session, path: Option<String>, p: &Value) -> Result<Value> {
     let i = crate::branches::file_tab(s);
     let Some(path) = path else {
         // A download writes over no file.
@@ -235,7 +253,8 @@ fn save_to(s: &mut Session, path: Option<String>, overwrite: bool) -> Result<Val
         return Ok(with_font_warning(&ds.doc, out));
     };
     let path = native_target(&path)?;
-    check_destination(s, i, &path, overwrite)?;
+    let overwrite = p.get("overwrite").and_then(Value::as_bool) == Some(true);
+    check_destination(s, i, &path, overwrite, repair_confirmed(p))?;
     let create_only = must_create(s, i, &path, overwrite)?;
     if let Some(uid) = s.docs.get(i).map(|ds| ds.uid) {
         cancel_saves(s, uid);
@@ -332,13 +351,13 @@ impl PreparedNativeSave {
         }
         let overwrite = p.get("overwrite").and_then(Value::as_bool) == Some(true);
         let path = native_target(&path)?;
-        check_destination(s, i, &path, overwrite)?;
+        check_destination(s, i, &path, overwrite, repair_confirmed(p))?;
         let create_only = must_create(s, i, &path, overwrite)?;
         Self::prepare_tab(s, i, path, overwrite, create_only).map(Some)
     }
 
-    /// Prepare the current tab's native Save As, after the dialog chose its extension.
-    pub fn prepare_as(s: &mut Session, path: &str) -> Result<Option<Self>> {
+    /// Prepare the current tab's native Save As after the picker chose a destination.
+    pub fn prepare_as(s: &mut Session, path: &str, confirm_repair: bool) -> Result<Option<Self>> {
         crate::branches::sync(s);
         let i = crate::branches::file_tab(s);
         if ext(path) == "fig" || s.docs.get(i).is_some_and(|d| d.preview.is_some() || d.text_preview.is_some()) {
@@ -346,13 +365,13 @@ impl PreparedNativeSave {
         }
         // The picker already confirmed replacing an existing file.
         let path = native_target(path)?;
-        check_destination(s, i, &path, false)?;
+        check_destination(s, i, &path, false, confirm_repair)?;
         Self::prepare_tab(s, i, path, false, false).map(Some)
     }
 
     /// Use the same streamed atomic save and cancellation gate for automatic and explicit writes.
     pub fn prepare_auto(s: &mut Session, uid: u64) -> Result<Option<Self>> {
-        let Some(i) = s.docs.iter().position(|d| d.uid == uid && d.path.is_some()) else { return Ok(None) };
+        let Some(i) = s.docs.iter().position(|d| d.uid == uid && d.path.is_some() && !d.has_repaired_file()) else { return Ok(None) };
         let ds = &s.docs[i];
         let path = ds.path.clone().ok_or(EngineError::NoDocument)?;
         if !lantern_fig_format::is_native_extension(&ext(&path)) {
@@ -472,13 +491,15 @@ fn named_snapshot(ds: &DocState, path: &str) -> FileSnapshot {
 }
 
 /// Refuse writing tab `i`'s file to `path` when another tab has that file open, when it would drop
-/// images that weren't loaded, or (without `overwrite`) when its own file changed on disk.
-fn check_destination(s: &Session, i: usize, path: &str, overwrite: bool) -> Result<()> {
+/// images that weren't loaded, when repairs weren't confirmed, or (without `overwrite`) when
+/// its own file changed on disk.
+fn check_destination(s: &Session, i: usize, path: &str, overwrite: bool, confirm_repair: bool) -> Result<()> {
     if s.docs.iter().enumerate().any(|(j, d)| j != i && d.path.as_deref().is_some_and(|p| crate::file_access::same_file(p, path))) {
         return Err(EngineError::Other(format!("{} is already open in another tab: switch to it, or save under another name", file_stem(path))));
     }
     let ds = s.docs.get(i).ok_or(EngineError::NoDocument)?;
     refuse_dropping_images(ds, path)?;
+    refuse_unconfirmed_repair(ds, path, confirm_repair)?;
     if !overwrite && ds.path.as_deref().is_some_and(|p| crate::file_access::same_file(p, path)) {
         refuse_overwriting_changes(ds.on_disk.as_ref(), path)?;
     }
@@ -528,9 +549,8 @@ fn must_create(_s: &Session, _i: usize, _path: &str, _overwrite: bool) -> Result
 /// Save to an explicit or current native path, retaining the explicit overwrite opt-in and
 /// requesting Save as when no usable native path exists.
 pub(super) fn save(s: &mut Session, p: &Value) -> Result<Value> {
-    let overwrite = p.get("overwrite").and_then(Value::as_bool) == Some(true);
     if let Some(path) = string(p, "path") {
-        return save_to(s, Some(path), overwrite);
+        return save_to(s, Some(path), p);
     }
     let ds = s.docs.get(crate::branches::file_tab(s)).ok_or(EngineError::NoDocument)?;
     match ds.path.clone() {
@@ -544,7 +564,7 @@ pub(super) fn save(s: &mut Session, p: &Value) -> Result<Value> {
             s.request_ui("dialog.saveAs", json!({}));
             Err(EngineError::Disabled("file.save".into(), format!("the file's path ends in .{}: choose Save as or pass `path`", ext(&path))))
         }
-        Some(path) => save_to(s, Some(path), overwrite),
+        Some(path) => save_to(s, Some(path), p),
         None => {
             s.request_ui("dialog.saveAs", json!({}));
             Err(EngineError::Disabled("file.save".into(), "the file has no path yet: pass `path`".into()))
@@ -554,8 +574,8 @@ pub(super) fn save(s: &mut Session, p: &Value) -> Result<Value> {
 
 pub(super) fn save_as(s: &mut Session, p: &Value) -> Result<Value> {
     match string(p, "path") {
-        Some(path) => save_to(s, Some(path), p.get("overwrite").and_then(Value::as_bool) == Some(true)),
-        None if wants_data(p) => save_to(s, None, false),
+        Some(path) => save_to(s, Some(path), p),
+        None if wants_data(p) => save_to(s, None, p),
         None => {
             s.request_ui("dialog.saveAs", json!({}));
             Err(EngineError::Disabled("file.saveAs".into(), "pass `path`".into()))

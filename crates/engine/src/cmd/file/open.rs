@@ -184,6 +184,7 @@ fn prepare_open_path(path: String, variables: Option<&Value>, higher: bool) -> R
         .with_carried(loaded.carried)
         .with_images_left_in_file(&path, images_left_out);
     doc.on_disk = on_disk.filter(|_| native);
+    doc.repaired_file = native && loaded.repaired;
     Ok(PreparedOpen { doc, path: Some(path), message, result })
 }
 
@@ -342,6 +343,7 @@ pub(super) fn revert(s: &mut Session) -> Result<()> {
             .with_carried(loaded.carried)
             .with_images_left_in_file(&path, loaded.images_past_budget);
         slot.on_disk = on_disk;
+        slot.repaired_file = loaded.repaired;
     }
     // Edits on its branch tabs are reverted too.
     crate::branches::close_tabs(s, uid, None);

@@ -536,7 +536,7 @@ pub(crate) fn confirm_close(app: &mut FigApp, ctx: &Context) {
     // A Save as this question started: once its dialog is answered, closing goes on if the file
     // was saved; cancelled or failed, the window stays open.
     if let Some(uid) = app.ui.close_after_save_as {
-        if app.pending_dialog.is_some() || waiting_for_save(app) {
+        if app.pending_dialog.is_some() || app.ui.repair_save.is_some() || waiting_for_save(app) {
             return;
         }
         app.ui.close_after_save_as = None;
@@ -686,7 +686,7 @@ pub(crate) fn confirm_close_tab(app: &mut FigApp, ctx: &Context) {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if crate::control_async::spawn_ui_save(app, None) {
+            if crate::control_async::spawn_ui_save(app, None, false) {
                 app.ui.close_tab = Some(TabClose::AfterSaveAs(uid));
                 ctx.request_repaint();
                 return;
@@ -698,7 +698,7 @@ pub(crate) fn confirm_close_tab(app: &mut FigApp, ctx: &Context) {
             }
         }
         TabClose::AfterSaveAs(_) => {
-            if app.pending_dialog.is_some() || waiting_for_save(app) {
+            if app.pending_dialog.is_some() || app.ui.repair_save.is_some() || waiting_for_save(app) {
                 return;
             }
             app.ui.close_tab = None;
@@ -757,7 +757,7 @@ fn save_then_close(app: &mut FigApp, ctx: &Context) {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::control_async::spawn_ui_save(app, None) {
+        if crate::control_async::spawn_ui_save(app, None, false) {
             app.ui.close_after_save_as = Some(uid);
             ctx.request_repaint();
             return;

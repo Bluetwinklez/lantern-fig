@@ -5,7 +5,7 @@ use super::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use super::{AUTO_SAVE_RETRY_SECS, AUTO_SAVE_SECS};
-use crate::Delivery;
+use crate::{Delivery, PendingRepairSave};
 use lantern_fig_engine::cmd::file::FileSnapshot;
 
 impl FigApp {
@@ -49,10 +49,10 @@ impl FigApp {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::control_async::spawn_ui_save(self, Some(&path)) {
+        if crate::control_async::spawn_ui_save(self, Some(&path), false) {
             return;
         }
-        if let Some(r) = self.run("file.saveAs", json!({"path": path, "overwrite": true})) {
+        if let Some(r) = self.run("file.saveAs", json!({"path": path, "overwrite": true, "confirmRepair": true})) {
             dialogs::file_saved(self, &r);
         }
     }
@@ -109,10 +109,69 @@ impl FigApp {
     /// freeze the window (Save in the menu and its shortcut).
     pub fn save_in_background(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::control_async::spawn_ui_save(self, None) {
+        if crate::control_async::spawn_ui_save(self, None, false) {
             return;
         }
         self.save();
+    }
+
+    pub(crate) fn ask_before_replacing_repaired_file(&mut self) -> bool {
+        let tab = lantern_fig_engine::branches::file_tab(&self.session);
+        let Some(ds) = self.session.docs.get(tab).filter(|d| d.has_repaired_file()) else { return false };
+        let Some(path) = ds.path.as_ref().filter(|path| is_document_file(path)) else { return false };
+        if self.ui.repair_save.is_none() {
+            self.ui.repair_save = Some(PendingRepairSave { uid: ds.uid, path: path.clone(), roots: lantern_fig_engine::file_access::current() });
+        }
+        true
+    }
+
+    pub(crate) fn show_repair_save(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.ui.repair_save else { return };
+        let Some(i) = self
+            .session
+            .docs
+            .iter()
+            .position(|d| d.uid == pending.uid && d.path.as_ref() == Some(&pending.path) && d.has_repaired_file())
+        else {
+            self.ui.repair_save = None;
+            ctx.request_repaint();
+            return;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let can_save = !self.async_control.has_in_flight();
+        #[cfg(target_arch = "wasm32")]
+        let can_save = true;
+        let response = egui::Modal::new(egui::Id::unique("repair_save")).show(ctx, |ui| {
+            ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(0.0, 420.0));
+            ui.heading(i18n::tr("Replace the original file?"));
+            ui.label(&pending.path);
+            ui.label(i18n::tr("This file was repaired when it opened. Saving here will replace the original."));
+            ui.horizontal_wrapped(|ui| {
+                let cancel = ui.button(i18n::tr("Cancel")).clicked();
+                let save = ui.add_enabled(can_save, egui::Button::new(i18n::tr("Save"))).clicked();
+                (cancel, save)
+            })
+            .inner
+        });
+        let (cancel, save) = response.inner;
+        if (cancel || save || response.should_close())
+            && let Some(pending) = self.ui.repair_save.take()
+        {
+            if save {
+                let previous = std::mem::replace(&mut self.session.active, i);
+                lantern_fig_engine::file_access::confined(pending.roots.as_ref(), || {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if crate::control_async::spawn_ui_save(self, None, true) {
+                        return;
+                    }
+                    if let Some(r) = self.run("file.save", json!({"confirmRepair": true})) {
+                        self.toast_saved(&r);
+                    }
+                });
+                self.session.active = previous;
+            }
+            ctx.request_repaint();
+        }
     }
 
     /// Says a save is done, and that the file's font record may be incomplete when the save warns so.
@@ -127,6 +186,9 @@ impl FigApp {
     }
 
     pub fn save(&mut self) {
+        if self.ask_before_replacing_repaired_file() {
+            return;
+        }
         // A branch tab saves its main file.
         let tab = lantern_fig_engine::branches::file_tab(&self.session);
         // A path ending in .fig is never saved over silently (a .fig destination is an export copy), nor is
@@ -335,6 +397,7 @@ impl FigApp {
         }
         let due = |d: &&lantern_fig_engine::DocState| {
             d.path.as_deref().is_some_and(|p| d.images_lost_saving_to(p).is_none())
+                && !d.has_repaired_file()
                 && d.branch_of.is_none()
                 && d.preview.is_none()
                 && d.is_dirty()

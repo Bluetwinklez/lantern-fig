@@ -41,6 +41,43 @@ fn a_file_with_a_damaged_image_opens_and_says_what_was_lost() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn repaired_doc_refuses_silent_in_place_save() {
+    use crate::cmd::file::{FileSnapshot, PreparedNativeSave};
+
+    let path = file("repair-save", true);
+    let original = std::fs::read(&path).unwrap();
+    let mut s = Session::new();
+    s.prefs.auto_save = true;
+    let open = json!({"path": path.to_string_lossy()});
+    s.execute("file.open", &open).unwrap();
+    s.execute("file.revert", &json!({})).unwrap();
+    s.execute("shape.rectangle", &json!({"width": 10, "height": 10})).unwrap();
+    let uid = s.ds().unwrap().uid;
+    assert!(s.ds().unwrap().has_repaired_file());
+    assert!(PreparedNativeSave::prepare_auto(&mut s, uid).unwrap().is_none());
+    assert!(PreparedNativeSave::prepare(&mut s, &json!({})).is_err());
+    assert!(PreparedNativeSave::prepare_as(&mut s, &path.to_string_lossy(), false).is_err());
+    let snapshot = FileSnapshot::of(s.ds().unwrap());
+    let bytes = snapshot.encode().unwrap();
+    assert!(snapshot.save(&mut s, &bytes).is_err());
+    let err = s.execute("file.save", &json!({})).unwrap_err().to_string();
+    assert!(err.contains("confirmRepair"), "{err}");
+    assert!(s.execute("file.saveAs", &json!({"path": path.to_string_lossy(), "overwrite": true})).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(s.ds().unwrap().is_dirty());
+
+    let confirmed = PreparedNativeSave::prepare(&mut s, &json!({"confirmRepair": true})).unwrap().unwrap();
+    confirmed.write().unwrap().commit(&mut s);
+    assert_ne!(std::fs::read(&path).unwrap(), original);
+    assert!(!s.ds().unwrap().has_repaired_file());
+    s.execute("shape.rectangle", &json!({"width": 20, "height": 20})).unwrap();
+    assert!(PreparedNativeSave::prepare_auto(&mut s, uid).unwrap().is_some());
+    s.execute("file.save", &json!({})).unwrap();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 #[test]
 fn an_intact_file_opens_without_a_message() {
     let path = file("intact", false);

@@ -563,6 +563,13 @@ struct PendingDialog {
     window: u64,
 }
 
+/// A save awaiting confirmation for the file and access roots it was requested with.
+pub(crate) struct PendingRepairSave {
+    uid: u64,
+    path: String,
+    roots: Option<Arc<lantern_fig_engine::file_access::Roots>>,
+}
+
 impl UiState {
     /// Opens the left panel; a narrow window shows it in place of the right one.
     pub fn open_left_panel(&mut self) {
@@ -847,6 +854,7 @@ pub struct UiState {
     pub online: online::OnlineUi,
     /// The window was asked to close with unsaved changes: the question shows.
     pub confirm_close: bool,
+    pub(crate) repair_save: Option<PendingRepairSave>,
     /// A tab was asked to close with unsaved changes: the question for it, then its save.
     pub close_tab: Option<windows::TabClose>,
     /// The file a Save as started from the unsaved-changes question is saving: the window closes
@@ -1007,6 +1015,7 @@ impl Default for UiState {
             live: live::LiveUi::default(),
             online: online::OnlineUi::default(),
             confirm_close: false,
+            repair_save: None,
             close_tab: None,
             close_after_save_as: None,
             save_on_close: false,

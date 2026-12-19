@@ -117,6 +117,8 @@ pub struct DocState {
     /// [`cmd::edit::Duplicated`]; not saved).
     pub(crate) last_duplicate: Option<cmd::edit::Duplicated>,
     images_left_in_file: Option<(String, usize)>,
+    /// The current file was opened with repairs and needs confirmation before replacing it.
+    pub(crate) repaired_file: bool,
     /// The file on disk as this tab last read or wrote it: a save refuses to replace what another
     /// app (lantern-fig-cli, say) wrote to it since (#1330).
     pub(crate) on_disk: Option<library::Stamp>,
@@ -198,6 +200,7 @@ impl DocState {
             view_from_prefs: false,
             last_duplicate: None,
             images_left_in_file: None,
+            repaired_file: false,
             on_disk: None,
             disk_saves: 0,
             refresh_failure: None,
@@ -222,6 +225,7 @@ impl DocState {
 
     /// The tab's file was saved; any failed refresh is obsolete.
     pub(crate) fn note_disk_save(&mut self) {
+        self.repaired_file = false;
         self.on_disk = self.path.as_deref().and_then(|p| library::stat(p).ok());
         self.refresh_failure = None;
         self.disk_saves += 1;
@@ -234,6 +238,15 @@ impl DocState {
 
     pub fn images_lost_saving_to(&self, path: &str) -> Option<usize> {
         self.images_left_in_file.as_ref().filter(|(file, _)| file_access::same_file(file, path)).map(|(_, count)| *count)
+    }
+
+    /// Whether auto-save is paused until an explicit disk save succeeds.
+    pub fn has_repaired_file(&self) -> bool {
+        self.repaired_file
+    }
+
+    pub(crate) fn replaces_repaired_file(&self, path: &str) -> bool {
+        self.repaired_file && self.path.as_deref().is_some_and(|p| file_access::same_file(p, path))
     }
 
     /// Before replacing `path` on disk with a newly streamed archive holding `live`, pin

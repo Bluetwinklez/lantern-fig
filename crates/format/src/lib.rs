@@ -205,6 +205,8 @@ pub struct Branch {
 pub struct Loaded {
     pub doc: Document,
     pub issues: Vec<String>,
+    /// Opening repaired document content or omitted damaged data that a save would drop.
+    pub repaired: bool,
     pub versions: Vec<Version>,
     pub branches: Vec<Branch>,
     pub images_past_budget: usize,
@@ -220,6 +222,7 @@ impl From<Document> for Loaded {
         Self {
             doc,
             issues: Vec::new(),
+            repaired: false,
             versions: Vec::new(),
             branches: Vec::new(),
             images_past_budget: 0,
@@ -659,7 +662,7 @@ pub(crate) fn load_limited(bytes: &[u8], budget: ImageBudget, total: u64) -> Res
     if trimmed == Some(&b'{') {
         let text = std::str::from_utf8(bytes).map_err(|e| FormatError::Corrupt(e.to_string()))?;
         let (doc, issues) = from_json(text)?;
-        return Ok(Loaded { issues, ..Loaded::from(doc) });
+        return Ok(Loaded { repaired: !issues.is_empty(), issues, ..Loaded::from(doc) });
     }
     let mut z =
         lantern_lantern_fig_format::Archive::open(bytes, lantern_lantern_fig_format::ArchiveLimits { max_entries: u64::MAX, max_total_bytes: u64::MAX })
@@ -689,9 +692,11 @@ fn load_archive<R: std::io::Read + std::io::Seek>(
     let mut unpacked = Unpacked::new(total);
     let text = String::from_utf8(unpacked.read(z, "document.json", limit)?).map_err(|e| FormatError::Corrupt(e.to_string()))?;
     let (mut doc, mut issues, own_images) = parse_json(&text)?;
+    let document_repaired = !issues.is_empty();
     let ImagesRead { images, unread, past_budget } = read_images(z, own_images.as_ref(), budget, &mut unpacked);
     let images_omitted = report_lost_images(&mut issues, &unread, &past_budget, own_images.as_ref(), &images);
     let images_past_budget = past_budget.len();
+    let repaired = document_repaired || images_omitted > images_past_budget;
     // Read from bytes: what is left out is kept compressed in memory.
     let mut carried = Carried::new(None);
     read_published(z, raw.as_deref_mut(), &images, &mut doc, &mut issues, &mut unpacked, &mut carried);
@@ -704,7 +709,7 @@ fn load_archive<R: std::io::Read + std::io::Seek>(
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, versions, branches, images_past_budget, images_omitted, carried })
+    Ok(Loaded { doc, issues, repaired, versions, branches, images_past_budget, images_omitted, carried })
 }
 
 /// A skipped archive member can depend on image data that was also skipped.
@@ -1351,6 +1356,7 @@ fn load_archive_lazy(
     let mut unpacked = Unpacked::new(total);
     let text = String::from_utf8(unpacked.read(&mut z, "document.json", limit)?).map_err(|e| FormatError::Corrupt(e.to_string()))?;
     let (mut doc, mut issues, own_images) = parse_json(&text)?;
+    let document_repaired = !issues.is_empty();
     let index_dims = read_image_index_dims(&text);
 
     // Stream-verify each image member's ZIP integrity and actual unpacked size using one reusable
@@ -1425,6 +1431,7 @@ fn load_archive_lazy(
     }
     let images_past_budget = past_budget.len();
     let images_omitted = report_lost_images(&mut issues, &unread, &past_budget, own_images.as_ref(), &images);
+    let repaired = document_repaired || images_omitted > images_past_budget;
 
     // Replace placeholder image entries in versions and branches with the real lazy ImageData handles.
     let rebind_map = |map: &mut BTreeMap<String, ImageData>| {
@@ -1459,7 +1466,7 @@ fn load_archive_lazy(
     let history_only = history_only_images(&versions, &branches, &carried, own_images.as_ref());
     doc.images = images.into_iter().filter(|(h, _)| !history_only.contains(h)).collect();
     restore_image_dimensions(&text, &mut doc.images)?;
-    Ok(Loaded { doc, issues, versions, branches, images_past_budget, images_omitted, carried })
+    Ok(Loaded { doc, issues, repaired, versions, branches, images_past_budget, images_omitted, carried })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
