@@ -23,6 +23,27 @@ fn edited() -> Session {
 }
 
 #[test]
+fn a_failed_recovery_write_sets_a_warning_until_reported() {
+    let root = root("write-warning");
+    let s = edited();
+    let mut r = Recovery::start(&root).unwrap();
+    let blocked = root.join(std::process::id().to_string()).join(format!("{}.figcraft", s.docs[0].uid));
+    std::fs::create_dir(&blocked).unwrap();
+
+    r.write(&s, true);
+    assert!(r.take_write_warning());
+    r.write(&s, true);
+    assert!(!r.take_write_warning(), "an ongoing failure does not raise another warning");
+
+    std::fs::remove_dir(&blocked).unwrap();
+    r.write(&s, true);
+    assert!(blocked.is_file(), "recovery retries the same revision");
+    assert!(!r.take_write_warning());
+    r.finish();
+    let _ = std::fs::remove_dir(&root);
+}
+
+#[test]
 fn a_crashed_runs_unsaved_documents_come_back() {
     let root = root("crash");
     let s = edited();

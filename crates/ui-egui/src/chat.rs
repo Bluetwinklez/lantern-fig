@@ -421,7 +421,7 @@ impl Chat {
 
     pub fn save(&mut self) {
         if let Err(e) = self.agents.save(self.path.as_deref()) {
-            self.error = Some(e);
+            self.error = Some(trf("Couldn't save agent settings: {error}", &[("error", &e)]));
         }
     }
 
@@ -487,6 +487,9 @@ impl Chat {
                 self.approvals.push(Approval { reason, name, args, reply });
             }
             ChatEvent::Usage(u) => self.usage = u,
+            ChatEvent::HistoryWriteFailed(e) => {
+                self.error = Some(trf("Couldn't save the agent's conversation history: {error}", &[("error", &e)]));
+            }
             ChatEvent::Error(e) => {
                 self.drop_empty_answer();
                 self.entries.push(Entry::Error(e));
@@ -655,8 +658,10 @@ impl Chat {
         self.save_entries();
         self.park_queue();
         self.conv_key = (Some(&key) != self.doc_key.as_ref()).then_some(key.clone());
-        if let Some(path) = self.current_path() {
-            let _ = lantern_fig_agent::config::write_private(&path, key.as_bytes());
+        if let Some(path) = self.current_path()
+            && let Err(e) = lantern_fig_agent::config::write_private(&path, key.as_bytes())
+        {
+            self.error = Some(trf("Couldn't save the current conversation selection: {error}", &[("error", &e)]));
         }
         self.entries = self.load_entries();
         self.approvals.clear();
@@ -778,13 +783,16 @@ impl Chat {
     }
 
     /// Keep the conversation on disk (the last 200 lines), beside the agent's own context.
-    pub fn save_entries(&self) {
+    pub fn save_entries(&mut self) {
         let Some(key) = self.conv() else { return };
         let Some(path) = self.entries_path(&key) else { return };
         let start = self.entries.len().saturating_sub(200);
         let file = EntriesFile { version: 1, entries: self.entries[start..].to_vec() };
-        if let Ok(bytes) = serde_json::to_vec(&file) {
-            let _ = lantern_fig_agent::config::write_private(&path, &bytes);
+        let result = serde_json::to_vec(&file)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| lantern_fig_agent::config::write_private(&path, &bytes));
+        if let Err(e) = result {
+            self.error = Some(trf("Couldn't save the chat transcript: {error}", &[("error", &e)]));
         }
     }
 

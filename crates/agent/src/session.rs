@@ -33,6 +33,8 @@ or two sentences; do not take another screenshot for review.
 
 /// What the worker tells the panel while a request runs.
 pub enum ChatEvent {
+    /// The conversation could not be saved to disk.
+    HistoryWriteFailed(String),
     /// Streamed answer text.
     Text(String),
     /// A tool call started.

@@ -178,6 +178,10 @@ impl FigApp {
         }
     }
 
+    pub fn warn_recovery_write(&mut self) {
+        self.toast(i18n::tr("Couldn't write recovery copies. Save your work to keep it."));
+    }
+
     /// Set the widths asked for this window's side panels (within their limits); the main
     /// window's are kept in the preferences.
     pub fn set_panel_widths(&mut self, left: f32, right: f32) {

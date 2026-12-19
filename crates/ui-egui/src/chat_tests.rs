@@ -102,6 +102,48 @@ fn conversations_are_saved_per_document_and_do_not_share_a_slug() {
 }
 
 #[test]
+fn failed_chat_and_agent_settings_writes_set_a_visible_warning() {
+    let dir = std::env::temp_dir().join(format!("lantern-fig-chat-write-warning-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocked = dir.join("blocked");
+    std::fs::write(&blocked, b"regular file").unwrap();
+
+    let mut chat = Chat::default();
+    chat.ensure_loaded(Some(blocked.join("agents.json")));
+    chat.error = None;
+    chat.save();
+    assert!(chat.error.is_some(), "a failed settings save is shown in the chat panel");
+
+    chat.error = None;
+    chat.doc_key = Some(crate::chat::slug("/work/a.figcraft"));
+    chat.entries.push(Entry::User("keep this message".into()));
+    chat.save_entries();
+    assert!(chat.error.is_some(), "a failed transcript save is shown in the chat panel");
+    assert!(matches!(&chat.entries[..], [Entry::User(text)] if text == "keep this message"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_agent_history_write_warns_without_failing_the_turn() {
+    let dir = std::env::temp_dir().join(format!("lantern-fig-agent-history-warning-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, remote) = lantern_fig_agent::bridge::pair("Test Agent", Arc::new(|| {}));
+    let provider = lantern_fig_agent::Provider::new("test", lantern_fig_agent::ApiKind::OpenAiCompletions, "https://example.invalid");
+    let worker = lantern_fig_agent::Worker::spawn(provider, remote, Arc::new(|| {}));
+    // Switching away forces a write. A directory at the destination blocks replacement.
+    worker.set_history(Some(dir.clone())).unwrap();
+    worker.set_history(None).unwrap();
+    let event = worker.events.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&event, ChatEvent::HistoryWriteFailed(_)));
+    let mut chat = Chat::default();
+    chat.running = true;
+    chat.apply(event);
+    assert!(chat.error.is_some());
+    assert!(chat.running, "a persistence warning does not end a turn");
+    let _ = std::fs::remove_dir(&dir);
+}
+
+#[test]
 fn more_than_one_variant_asks_for_side_by_side_frames() {
     let text = crate::chat::variant_instruction(3);
     assert!(text.contains("3 versions"), "{text}");

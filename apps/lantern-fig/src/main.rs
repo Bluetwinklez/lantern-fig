@@ -178,7 +178,15 @@ impl eframe::App for App {
         // logic-only tick leaves `ctx.input(i.time)` stale.
         if let Some(wait) = with_app(|fig| {
             let now = fig.now_secs();
-            recovery::lock(&self.recovery).as_mut().and_then(|r| r.tick(&fig.session, now))
+            let mut recovery = recovery::lock(&self.recovery);
+            let r = recovery.as_mut()?;
+            let wait = r.tick(&fig.session, now);
+            if r.take_write_warning() {
+                fig.warn_recovery_write();
+                ctx.request_repaint();
+            }
+            // Check for completion even if this document has no newer edits to copy.
+            if r.writes_in_flight() { Some(wait.map_or(0.25, |wait| wait.min(0.25))) } else { wait }
         })
         .flatten()
         {
@@ -476,6 +484,7 @@ fn main() -> eframe::Result {
     let recovery_root = services::config_dir().map(|d| d.join("Recovery"));
     let recovered = recovery_root.as_deref().map(|r| recovery::recover_all(r, session)).unwrap_or_default();
     let mut copies = recovery_root.as_deref().and_then(recovery::Recovery::start);
+    let recovery_unavailable = recovery_root.is_some() && copies.is_none();
     // Copies of online files stay until their files arrive from their servers.
     if let Some(r) = copies.as_mut() {
         r.adopt(recovered.waiting);
@@ -537,6 +546,9 @@ fn main() -> eframe::Result {
     }
     if !recovered.warnings.is_empty() {
         fig.toast(recovered.warnings.join("\n"));
+    }
+    if recovery_unavailable {
+        fig.warn_recovery_write();
     }
     if let Some(link) = &args.join {
         lantern_fig_ui_egui::live::open_invite(&mut fig, link);

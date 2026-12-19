@@ -411,25 +411,31 @@ impl AgentsFile {
 /// Write `bytes` to `path` through a temporary file, keeping the file owner-only where the
 /// platform has permissions.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static STAGING: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("can't make {}: {e}", dir.display()))?;
     }
-    let mut tmp = path.to_path_buf();
-    tmp.set_extension("json.tmp");
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!(".{}-{}.tmp", std::process::id(), STAGING.fetch_add(1, Ordering::Relaxed)));
+    let tmp = std::path::PathBuf::from(name);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
     {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            opts.mode(0o600);
-        }
-        let mut file = opts.open(&tmp).map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
-        use std::io::Write as _;
-        file.write_all(bytes).map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
-        file.flush().map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
     }
-    std::fs::rename(&tmp, path).map_err(|e| format!("can't replace {}: {e}", path.display()))
+    let mut file = opts.open(&tmp).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all()).map_err(|e| format!("can't write {}: {e}", path.display()));
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("can't replace {}: {e}", path.display())));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(test)]

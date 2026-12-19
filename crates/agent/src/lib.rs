@@ -134,6 +134,13 @@ impl Worker {
             });
             agent.sink = Some(shared.clone());
             let sink = |event: ChatEvent| shared(event);
+            let save_history = |agent: &Agent, path: Option<&std::path::Path>| {
+                if let Some(path) = path
+                    && let Err(e) = agent.save_history(path)
+                {
+                    sink(ChatEvent::HistoryWriteFailed(e));
+                }
+            };
             while let Ok(command) = inbox.recv() {
                 match command {
                     Command::Turn { text, context, images } => {
@@ -145,21 +152,15 @@ impl Worker {
                                 sink(ChatEvent::Done { stopped: false });
                             }
                         }
-                        if let Some(path) = &history {
-                            let _ = agent.save_history(path);
-                        }
+                        save_history(&agent, history.as_deref());
                     }
                     Command::Clear => {
                         agent.clear();
-                        if let Some(path) = &history {
-                            let _ = agent.save_history(path);
-                        }
+                        save_history(&agent, history.as_deref());
                     }
                     Command::SetProvider(p) => agent.set_provider(p),
                     Command::SetHistory(path) => {
-                        if let Some(old) = history.as_ref() {
-                            let _ = agent.save_history(old);
-                        }
+                        save_history(&agent, history.as_deref());
                         history = path;
                         // The next conversation starts empty unless its own file holds one: the
                         // last one's messages must not carry over.

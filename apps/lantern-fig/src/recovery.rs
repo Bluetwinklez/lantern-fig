@@ -67,8 +67,17 @@ struct Copy {
     disk_saves_at_start: u64,
     /// The [`stamp`] whose copy was written.
     done: Option<Vec<u64>>,
+    warning: WriteWarning,
     /// The write in flight: the stamp it copies, cancellation signal, and completion handle.
     flight: Option<(Vec<u64>, Arc<AtomicBool>, JoinHandle<bool>)>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum WriteWarning {
+    #[default]
+    Clear,
+    Pending,
+    Shown,
 }
 
 impl Copy {
@@ -81,10 +90,17 @@ impl Copy {
 
     /// Wait for the write in flight and take in its result.
     fn join(&mut self) {
-        if let Some((stamp, _, h)) = self.flight.take()
-            && h.join().unwrap_or(false)
-        {
+        if let Some((stamp, _, h)) = self.flight.take() {
+            self.record(stamp, h.join().unwrap_or(false));
+        }
+    }
+
+    fn record(&mut self, stamp: Vec<u64>, copied: bool) {
+        if copied {
             self.done = Some(stamp);
+            self.warning = WriteWarning::Clear;
+        } else if self.warning == WriteWarning::Clear {
+            self.warning = WriteWarning::Pending;
         }
     }
 
@@ -161,6 +177,22 @@ impl Recovery {
     /// Keep earlier runs' copies until what they became is safe.
     pub fn adopt(&mut self, waiting: Vec<Waiting>) {
         self.waiting.extend(waiting);
+    }
+
+    /// Show one warning per document until it has a successful write again.
+    pub fn take_write_warning(&mut self) -> bool {
+        let mut warn = false;
+        for copy in self.written.values_mut() {
+            if copy.warning == WriteWarning::Pending {
+                copy.warning = WriteWarning::Shown;
+                warn = true;
+            }
+        }
+        warn
+    }
+
+    pub fn writes_in_flight(&self) -> bool {
+        self.written.values().any(|copy| copy.flight.is_some())
     }
 
     /// Copy changed documents and clean up copies once they're no longer needed. Returns how long
@@ -293,7 +325,8 @@ impl Recovery {
                     let _ = std::fs::remove_file(&note);
                     return false;
                 }
-                if lantern_fig_format::save_file_private(&doc, &path, &versions, &branches, &carried).is_err() {
+                if let Err(e) = lantern_fig_format::save_file_private(&doc, &path, &versions, &branches, &carried) {
+                    log::warn!("recovery copy: {e}");
                     return false;
                 }
                 if cancel_bg.load(Ordering::Acquire) {
@@ -301,28 +334,38 @@ impl Recovery {
                     let _ = std::fs::remove_file(&note);
                     return false;
                 }
-                let _ = match online {
+                let note_result = match online {
                     // The note holds the secret the client resumes with: owner-only, as the copy.
-                    Some(text) => lantern_fig_format::write_file_atomic_private(&note, text.as_bytes()).or_else(|e| {
+                    Some(text) => lantern_fig_format::write_file_atomic_private(&note, text.as_bytes()).inspect_err(|_| {
                         let _ = std::fs::remove_file(&note);
-                        Err(e)
                     }),
-                    None => std::fs::remove_file(&note),
+                    None => match std::fs::remove_file(&note) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                        result => result,
+                    },
                 };
                 if cancel_bg.load(Ordering::Acquire) {
                     let _ = std::fs::remove_file(&path);
                     let _ = std::fs::remove_file(&note);
                     return false;
                 }
+                if let Err(e) = note_result {
+                    log::warn!("recovery note: {e}");
+                    return false;
+                }
                 true
             };
             // The stamp counts as copied only once its write succeeded.
             if wait {
-                if job() {
-                    entry.done = Some(stamp);
-                }
+                entry.record(stamp, job());
             } else {
-                entry.flight = std::thread::Builder::new().name("recovery".into()).spawn(job).ok().map(|h| (stamp, cancel, h));
+                match std::thread::Builder::new().name("recovery".into()).spawn(job) {
+                    Ok(h) => entry.flight = Some((stamp, cancel, h)),
+                    Err(e) => {
+                        log::warn!("recovery worker: {e}");
+                        entry.record(stamp, false);
+                    }
+                }
             }
         }
     }
