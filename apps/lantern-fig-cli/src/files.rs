@@ -2,7 +2,8 @@
 //! The file subcommands: info, export, convert, render and run.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use lantern_fig_doc::{Document, ExportFormat, ExportSetting, NodeId, NodeKind, PrintSettings, VdCompat};
 use lantern_fig_engine::{BatchScope, BatchStep, Session};
@@ -42,14 +43,9 @@ fn image_format(e: &str) -> Option<ExportFormat> {
     }
 }
 
-/// Writes through [`lantern_fig_engine::file_access`] when automation roots are in force, so a
-/// confined run can only write inside a write root (#833).
-///
-/// Unconfined it writes with `std::fs::write`, as it always did. `file_access::write` stages the
-/// bytes and renames them into place, which **replaces** a symbolic link at `path` instead of
-/// writing through it to its target -- a change of behaviour for anyone whose output path is a
-/// link, and nothing to do with confinement. Inside a root the staged write is the right one:
-/// `Roots::check` has already refused a link that leads out of the root.
+/// Stage bytes beside the destination and replace it atomically. Automation roots resolve and
+/// check the destination themselves. Unconfined writes follow output symlinks, including links
+/// whose target file has yet to be created.
 fn write(path: &str, bytes: &[u8]) -> CliResult<()> {
     if let Some(dir) = Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()) {
         lantern_fig_engine::file_access::create_dir_all(dir).map_err(|e| CliError::Failed(e.to_string()))?;
@@ -57,7 +53,24 @@ fn write(path: &str, bytes: &[u8]) -> CliResult<()> {
     if lantern_fig_engine::file_access::current().is_some() {
         return lantern_fig_engine::file_access::write(path, bytes).map_err(|e| CliError::Failed(e.to_string()));
     }
-    std::fs::write(path, bytes).map_err(|e| CliError::Failed(format!("{path}: {e}")))
+    unconfined_output(Path::new(path))
+        .and_then(|target| lantern_fig_format::write_file_atomic(&target, bytes))
+        .map_err(|e| CliError::Failed(format!("{path}: {e}")))
+}
+
+fn unconfined_output(path: &Path) -> io::Result<PathBuf> {
+    let mut target = path.to_path_buf();
+    // Bound link chains, including cycles. Relative links are based at the link's parent.
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if meta.is_symlink() => target = target.with_file_name(std::fs::read_link(&target)?),
+            Ok(meta) if meta.is_file() => return Ok(target),
+            Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(target),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidInput, "too many symbolic links"))
 }
 
 fn page_named(doc: &Document, name: Option<&str>) -> CliResult<NodeId> {

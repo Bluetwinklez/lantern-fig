@@ -434,10 +434,38 @@ fn file_subcommands_are_confined_to_automation_roots() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// An output path that is a symbolic link is written through, to its target, as `std::fs::write`
-/// always did. Routing the CLI's writes through `file_access` for #833 would otherwise have
-/// replaced the link with a regular file, because that write stages the bytes and renames them
-/// into place.
+#[test]
+fn failed_write_leaves_the_old_file_intact() {
+    let d = tmp("atomic-write-failure").canonicalize().unwrap();
+    // The destination names fit on disk. Appending the atomic writer's staging suffix does not.
+    let stem = "a".repeat(245);
+    let native = d.join(format!("{stem}.figcraft"));
+    let export = d.join(format!("{stem}.svg"));
+    let script = d.join("script.json");
+    let mut doc = lantern_fig_doc::Document::new("Keep this document");
+    let page = doc.first_page().unwrap();
+    doc.create(page, lantern_fig_doc::NodeKind::Frame, "Frame", 0.0, 0.0, 40.0, 40.0).unwrap();
+    let original = lantern_fig_format::save_bytes(&doc, None).unwrap();
+    std::fs::write(&native, &original).unwrap();
+    std::fs::write(&export, b"old export").unwrap();
+    std::fs::write(&script, br#"[{"command":"select.none"}]"#).unwrap();
+
+    let run = bin().arg("run").arg(&script).arg("--in").arg(&native).arg("--out").arg(&native).arg("--in-place").output().unwrap();
+    assert_eq!(run.status.code(), Some(1), "{}", String::from_utf8_lossy(&run.stderr));
+    let step: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(step["ok"].as_bool(), Some(true));
+    assert_eq!(std::fs::read(&native).unwrap(), original);
+
+    let result = bin().arg("export").arg(&native).arg("-o").arg(&export).output().unwrap();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(1), "{error}");
+    assert!(error.contains(export.to_str().unwrap()), "{error}");
+    assert_eq!(std::fs::read(&export).unwrap(), b"old export");
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// An unconfined render replaces the target of an output symlink and preserves the link.
 #[cfg(unix)]
 #[test]
 fn an_unconfined_write_follows_a_symbolic_link() {
@@ -459,5 +487,12 @@ fn an_unconfined_write_follows_a_symbolic_link() {
     assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link is still a link");
     let written = std::fs::read(&target).unwrap();
     assert!(written.starts_with(b"\x89PNG"), "the target holds the render, not the placeholder");
+
+    let relative = d.join("relative.png");
+    std::os::unix::fs::symlink("real/new.png", &relative).unwrap();
+    let out = bin().args(["render", &p("doc.figcraft"), "-o", &p("relative.png")]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read_link(relative).unwrap(), std::path::Path::new("real/new.png"));
+    assert!(std::fs::read(d.join("real/new.png")).unwrap().starts_with(b"\x89PNG"));
     let _ = std::fs::remove_dir_all(&d);
 }
