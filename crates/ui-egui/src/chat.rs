@@ -996,7 +996,7 @@ impl Chat {
             ui.label(RichText::new(tr("Instructions")).font(regular(10.5)).color(t.text_secondary));
             let r = ui.add_enabled(
                 editable,
-                egui::TextEdit::multiline(&mut draft.body).font(egui::FontId::monospace(10.5)).desired_rows(14).desired_width(f32::INFINITY),
+                egui::TextEdit::multiline(&mut draft.body).font(egui::FontId::monospace(crate::theme::MIN_FONT_SIZE)).desired_rows(14).desired_width(f32::INFINITY),
             );
             a11y::label(&r, tr("Instructions"));
             ui.add_space(8.0);
@@ -2164,8 +2164,8 @@ fn command_hint(ui: &mut Ui, t: &Tokens, text: &str, command: &str) {
     ui.label(RichText::new(text).font(regular(10.0)).color(t.text_secondary));
     ui.horizontal(|ui| {
         egui::Frame::NONE.fill(t.field).corner_radius(CornerRadius::same(4)).inner_margin(Margin::symmetric(6, 3)).show(ui, |ui| {
-            let shown = widgets::elide_font(ui, command, (ui.available_width() - 60.0).max(40.0), egui::FontId::monospace(10.0));
-            ui.label(RichText::new(shown).font(egui::FontId::monospace(10.0)).color(t.text));
+            let shown = widgets::elide_font(ui, command, (ui.available_width() - 60.0).max(40.0), egui::FontId::monospace(crate::theme::MIN_FONT_SIZE));
+            ui.label(RichText::new(shown).font(egui::FontId::monospace(crate::theme::MIN_FONT_SIZE)).color(t.text));
         });
         if ui.small_button(tr("Copy")).on_hover_text(command).clicked() {
             ui.ctx().copy_text(command.to_string());
@@ -2317,7 +2317,7 @@ fn code_block(ui: &mut Ui, t: &Tokens, lang: &str, code: &str, n: usize) -> Opti
                 });
             });
             egui::ScrollArea::both().id_salt(("agent-code", n, code.len())).max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(code).font(egui::FontId::monospace(10.5)).color(t.text)).extend().selectable(true));
+                ui.add(egui::Label::new(RichText::new(code).font(egui::FontId::monospace(crate::theme::MIN_FONT_SIZE)).color(t.text)).extend().selectable(true));
             });
         },
     );
@@ -2389,7 +2389,7 @@ fn tool_group(ui: &mut Ui, t: &Tokens, start: usize, tools: &[Entry]) -> Option<
                     ui.add_space(8.0);
                     ui.label(RichText::new(m).font(semibold(10.0)).color(c));
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(title.as_str()).font(egui::FontId::monospace(10.0)).color(t.text));
+                        ui.label(RichText::new(title.as_str()).font(egui::FontId::monospace(crate::theme::MIN_FONT_SIZE)).color(t.text));
                         if !summary.is_empty() {
                             let shown: String = summary.chars().take(160).collect();
                             ui.add(egui::Label::new(RichText::new(shown).font(regular(10.0)).color(t.text_tertiary)).wrap());
@@ -2678,7 +2678,7 @@ fn approval_ui(ui: &mut Ui, t: &Tokens, index: usize, approval: &Approval, actio
                 a11y::status(&resp, &title, &approval.name);
                 let detail = approval_detail(&approval.args);
                 let detail = if detail.is_empty() { approval.name.clone() } else { detail };
-                ui.label(RichText::new(detail).font(egui::FontId::monospace(10.0)).color(t.text_secondary));
+                ui.label(RichText::new(detail).font(egui::FontId::monospace(crate::theme::MIN_FONT_SIZE)).color(t.text_secondary));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if primary_button(ui, t, tr("Allow")) {

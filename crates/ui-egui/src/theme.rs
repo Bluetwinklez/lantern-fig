@@ -227,7 +227,7 @@ pub fn apply_with(ctx: &Context, t: Tokens, reduce_motion: bool) {
         s.spacing.menu_margin = egui::Margin::same(8);
         s.spacing.window_margin = egui::Margin::same(12);
         s.text_styles = [
-            (TextStyle::Small, FontId::new(10.0, FontFamily::Proportional)),
+            (TextStyle::Small, FontId::new(MIN_FONT_SIZE, FontFamily::Proportional)),
             (TextStyle::Body, FontId::new(11.0, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(11.0, FontFamily::Proportional)),
             (TextStyle::Heading, FontId::new(13.0, FontFamily::Name("semibold".into()))),
@@ -470,8 +470,12 @@ fn shared_font_bytes(bytes: &Arc<Vec<u8>>) -> &'static [u8] {
     leaked
 }
 
+/// The smallest text the interface draws, in points: `regular`, `semibold` and the text styles raise
+/// anything smaller to it.
+pub const MIN_FONT_SIZE: f32 = 11.0;
+
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("semibold".into()))
+    FontId::new(size.max(MIN_FONT_SIZE), FontFamily::Name("semibold".into()))
 }
 
 pub fn brand(size: f32) -> FontId {
@@ -509,7 +513,7 @@ pub fn paint_app_icon(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 pub fn regular(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Proportional)
+    FontId::new(size.max(MIN_FONT_SIZE), FontFamily::Proportional)
 }
 
 pub fn c32(c: lantern_fig_color::Color) -> Color32 {
@@ -538,6 +542,15 @@ pub fn doc_c32(ctx: &Context, c: lantern_fig_color::Color) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_font_is_drawn_below_the_minimum() {
+        for size in [8.0, 9.0, 10.0, 10.5] {
+            assert!(super::regular(size).size >= super::MIN_FONT_SIZE);
+            assert!(super::semibold(size).size >= super::MIN_FONT_SIZE);
+        }
+        assert_eq!(super::regular(13.0).size, 13.0);
+    }
+
     use super::*;
 
     #[test]

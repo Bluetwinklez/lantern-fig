@@ -289,7 +289,7 @@ fn time_field(ui: &mut Ui, rect: Rect, key: &str, text: &str, t: &Tokens) -> Opt
         ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 1.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let resp = child.add_sized(
         rect.size() - vec2(8.0, 2.0),
-        egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(10.0)).align(egui::Align2::CENTER_TOP).frame(egui::Frame::NONE),
+        egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(crate::theme::MIN_FONT_SIZE)).align(egui::Align2::CENTER_TOP).frame(egui::Frame::NONE),
     );
     let lost = resp.lost_focus();
     if !resp.has_focus() && !lost {
