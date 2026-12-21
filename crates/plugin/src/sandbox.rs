@@ -89,6 +89,9 @@ pub struct Limits {
     pub max_log_line_bytes: usize,
     /// Total log bytes kept and forwarded per run (excluding string/vector overhead).
     pub max_log_bytes: usize,
+    /// Wall-clock time per call, checked each time the host has answered a request (a plugin that
+    /// only waits on slow host calls is bounded by this, not by fuel).
+    pub max_wall: std::time::Duration,
 }
 
 impl Default for Limits {
@@ -103,6 +106,7 @@ impl Default for Limits {
             max_logs: 1000,
             max_log_line_bytes: 8 * 1024,
             max_log_bytes: 1024 * 1024,
+            max_wall: std::time::Duration::from_secs(60),
         }
     }
 }
@@ -388,6 +392,7 @@ impl Instance {
         st.abort = None;
         st.request = None;
         self.store.set_fuel(limits.fuel).map_err(|e| PluginError::Trap(e.to_string()))?;
+        let started = std::time::Instant::now();
         let mut call = self.entry.call_resumable(&mut self.store, input_len).map_err(|e| classify(&mut self.store, &e, false))?;
         let status = loop {
             match call {
@@ -398,6 +403,9 @@ impl Instance {
                         return Err(classify(&mut self.store, paused.host_error(), false));
                     };
                     let results: Vec<Val> = self.store.data_mut().answer(host, request).map(Val::I32).into_iter().collect();
+                    if started.elapsed() > limits.max_wall {
+                        return Err(PluginError::Limit(format!("the plugin ran longer than {} seconds", limits.max_wall.as_secs())));
+                    }
                     call = paused.resume(&mut self.store, &results).map_err(|e| classify(&mut self.store, &e, false))?;
                 }
             }
