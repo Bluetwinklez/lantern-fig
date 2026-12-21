@@ -338,11 +338,9 @@ fn plugins_cant_forge_widgets_or_call_widget_commands() {
     assert_eq!(state(&mut s, w), json!({"n": 1}));
     // A write widget's own edits elsewhere join its click's undo step.
     let mut s = Session::new();
-    install(
-        &mut s,
-        widget_manifest("org.test.tally", "write"),
-        &tally(|b| b.call("shape.rectangle", &json!({"x": 300, "y": 0, "width": 5, "height": 5}))),
-    );
+    let mut manifest = widget_manifest("org.test.tally", "write");
+    manifest["permissions"]["commands"] = json!(["shape.rectangle"]);
+    install(&mut s, manifest, &tally(|b| b.call("shape.rectangle", &json!({"x": 300, "y": 0, "width": 5, "height": 5}))));
     let (w, _) = insert(&mut s);
     let (layers, undo) = (layer_count(&s), undo_len(&s));
     click(&mut s, w, "inc");

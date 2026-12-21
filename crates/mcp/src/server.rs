@@ -176,16 +176,8 @@ impl Server {
             if line.len() > MAX_LINE {
                 writeln!(output, "{}", error(Value::Null, INVALID_REQUEST, "message too large"))?;
                 output.flush()?;
-                // The rest of that line is thrown away, so the next message is read from its start.
-                let mut rest = Vec::new();
-                loop {
-                    rest.clear();
-                    let n = (&mut input).take(MAX_LINE as u64).read_until(b'\n', &mut rest)?;
-                    if n == 0 || rest.last() == Some(&b'\n') {
-                        break;
-                    }
-                }
-                continue;
+                // The session ends here without reading the rest: nothing after the frame is run.
+                break;
             }
             let Ok(text) = std::str::from_utf8(&line) else {
                 writeln!(output, "{}", error(Value::Null, PARSE_ERROR, "parse error: the message is not valid UTF-8"))?;
