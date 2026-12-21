@@ -217,6 +217,8 @@ pub fn canvas(nav: &mut Nav, resp: &Response, describe: impl FnOnce() -> String)
     node(resp, tr("Canvas"), |n| {
         n.set_role(Role::Group);
         n.set_description(describe());
+        // A change of the selection is announced without moving the keyboard.
+        n.set_live(accesskit::Live::Polite);
     });
 }
 

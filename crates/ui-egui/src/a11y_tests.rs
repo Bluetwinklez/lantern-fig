@@ -111,6 +111,8 @@ fn the_screen_reader_tree_names_tools_layers_fields_tabs_and_the_canvas() {
     // The canvas describes the selection.
     let canvas = find(&nodes, Role::Group, "Canvas");
     assert_eq!(canvas.description(), Some("Rect A, Rectangle, 40 by 30, selected"));
+    // ... as a live region, so a change of the selection is announced.
+    assert_eq!(canvas.live(), Some(egui::accesskit::Live::Polite));
 }
 
 #[test]
