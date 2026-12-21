@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! macOS open-documents and quit Apple events (#289).
 //!
-//! Finder double-clicks, Open With, drops on the Dock icon and `open -a Lantern Fig file.figcraft`
+//! Finder double-clicks, Open With, drops on the Dock icon and `open -a Lantern Fig file.lfig`
 //! don't pass paths on the command line: LaunchServices sends the running (or just-launched) app a
 //! `kAEOpenDocuments` ('odoc') Apple event. winit 0.30 doesn't handle it and owns the
 //! `NSApplicationDelegate`, so AppKit answered "Lantern Fig cannot open files in the Lantern Fig Document

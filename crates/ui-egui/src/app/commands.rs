@@ -298,7 +298,7 @@ impl FigApp {
                     }
                 }
                 "preview.close" => self.ui.preview = None,
-                "open.help" => self.services.open_url("https://github.com/Bluetwinklez/lantern-fig"),
+                "open.help" => self.services.open_url(crate::dialogs::REPO_URL),
                 // A link in text activated while editing (`text.openLink`): the engine checked it
                 // is a web or mail link.
                 "open.url" => {

@@ -15,6 +15,9 @@ use crate::export_panel::{export_files, export_layers, save_one, suggested_name}
 use crate::i18n::{self, tr, tr_noop, trf, trn};
 use crate::theme::{Tokens, regular, semibold};
 
+/// The project page, where the releases are (About, Help).
+pub const REPO_URL: &str = "https://github.com/Bluetwinklez/lantern-fig";
+
 mod batch_rename;
 mod color_profile;
 mod export;
@@ -164,8 +167,8 @@ fn about_body(ui: &mut egui::Ui, t: &Tokens) {
         "Interface design and prototyping. A free, open-source, clean-room design tool written from scratch in Rust, part of the Lantern apps.",
     ));
     ui.add_space(8.0);
-    ui.hyperlink_to("github.com/Bluetwinklez/lantern-fig", "https://github.com/Bluetwinklez/lantern-fig");
-    ui.hyperlink_to("Lantern Fig releases", "https://github.com/Bluetwinklez/lantern-fig/releases");
+    ui.hyperlink_to("github.com/Bluetwinklez/lantern-fig", REPO_URL);
+    ui.hyperlink_to("Lantern Fig releases", format!("{REPO_URL}/releases"));
     ui.hyperlink_to("Lantern app launcher", "https://github.com/Bluetwinklez/lantern");
     ui.add_space(8.0);
     ui.label(
