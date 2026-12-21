@@ -236,7 +236,8 @@ fn recovery_archive_grows_on_disk_while_an_image_is_still_streaming() {
             let size = std::fs::read_dir(&self.dir)?
                 .filter_map(Result::ok)
                 .filter(|entry| entry.path().extension().is_some_and(|e| e == "tmp"))
-                .filter_map(|entry| entry.metadata().ok())
+                // Opened by path: a directory listing's size lags behind a file still being written on Windows.
+                .filter_map(|entry| std::fs::metadata(entry.path()).ok())
                 .map(|m| m.len())
                 .sum();
             self.staged_bytes.store(size, Ordering::Relaxed);

@@ -24,7 +24,7 @@ fn session(placement: Option<&str>) -> Session {
         spec["placement"] = json!(p);
     }
     let wasm = base64::engine::general_purpose::STANDARD.encode(module_showing(&spec));
-    let manifest = json!({"id": ID, "name": "Docked test", "main": "p.wasm", "api": 2, "permissions": {"access": "write"}});
+    let manifest = json!({"id": ID, "name": "Docked test", "main": "p.wasm", "api": 2, "permissions": {"access": "write", "commands": ["shape.rectangle"]}});
     let mut s = Session::new();
     s.execute("plugin.import", &json!({"manifest": manifest, "wasm": wasm})).unwrap();
     s.execute("plugin.run", &json!({"id": ID})).unwrap();
@@ -94,7 +94,7 @@ fn a_floating_panel_stays_a_window() {
 #[test]
 fn an_unknown_placement_shows_no_panel() {
     let wasm = base64::engine::general_purpose::STANDARD.encode(module_showing(&json!({"placement": "toolbar", "controls": []})));
-    let manifest = json!({"id": ID, "name": "Docked test", "main": "p.wasm", "api": 2, "permissions": {"access": "write"}});
+    let manifest = json!({"id": ID, "name": "Docked test", "main": "p.wasm", "api": 2, "permissions": {"access": "write", "commands": ["shape.rectangle"]}});
     let mut s = Session::new();
     s.execute("plugin.import", &json!({"manifest": manifest, "wasm": wasm})).unwrap();
     assert!(s.execute("plugin.run", &json!({"id": ID})).is_err(), "this plugin fails when its panel is refused");

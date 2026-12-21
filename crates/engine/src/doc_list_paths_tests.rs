@@ -60,7 +60,7 @@ fn a_plugin_gets_library_names_but_not_their_links() {
         ..Default::default()
     });
     let tail = "(call $set_output (i32.const 40000) (call $reply_read (i32.const 40000) (i32.const 20000))) (return (i32.const 0))";
-    install(&mut s, manifest("org.test.libs", "read", &[]), &script(&[("library.list", json!({}))], OnRefusal::Fail, tail));
+    install(&mut s, manifest("org.test.libs", "read", &["library.list"]), &script(&[("library.list", json!({}))], OnRefusal::Fail, tail));
     let out = ex(&mut s, "plugin.run", json!({"id": "org.test.libs"}))["output"].to_string();
     assert!(out.contains("Kit"), "{out}");
     assert!(!out.contains("per-file-secret") && !out.contains("\\\"path\\\""), "{out}");
@@ -78,7 +78,7 @@ fn a_plugin_gets_a_fixed_message_for_library_update_failures() {
         ..Default::default()
     });
     let tail = "(call $set_output (i32.const 40000) (call $reply_read (i32.const 40000) (i32.const 20000))) (return (i32.const 0))";
-    install(&mut s, manifest("org.test.upd", "read", &[]), &script(&[("library.updates", json!({}))], OnRefusal::Fail, tail));
+    install(&mut s, manifest("org.test.upd", "read", &["library.updates"]), &script(&[("library.updates", json!({}))], OnRefusal::Fail, tail));
     let out = ex(&mut s, "plugin.run", json!({"id": "org.test.upd"}))["output"].to_string();
     assert!(out.contains("could not be read"), "{out}");
     assert!(!out.contains("someone") && !out.contains("private"), "{out}");

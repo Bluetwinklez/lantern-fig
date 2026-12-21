@@ -481,7 +481,8 @@ fn other_computers_and_devices_are_refused_before_anything_is_opened() {
             assert!(e.contains("is on another computer, and no folder that may be"), "{p}: {e}");
         }
         let e = refused(&read_only, p, Access::Write);
-        assert!(e.ends_with("is on another computer, and no folder that may be written is on its share"), "{p}: {e}");
+        // With no write root at all nothing is looked at: the refusal says so (B1-FIG-02).
+        assert!(e.contains("no folder may be written (no root for it was given)"), "{p}: {e}");
     }
     for p in [r"\\.\pipe\lantern-fig-roots", r"\\?\GLOBALROOT\Device\Mup\192.0.2.1\share\x.png", &f.p(r"root\COM1\x.png"), "nul"] {
         for access in [Access::Read, Access::Write] {

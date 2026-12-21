@@ -331,7 +331,7 @@ fn plugins_cant_forge_widgets_or_call_widget_commands() {
     // Text that merely mentions the keys is fine.
     let mut b = W::default();
     let body = b.call("text.create", &json!({"text": "figcraft.widget", "props": {"pluginData": {"note": "figcraft.widget"}}}));
-    install(&mut s, json!({"id": "org.test.text", "name": "Text", "main": "t.wasm", "permissions": {"access": "write"}}), &b.build(&body));
+    install(&mut s, json!({"id": "org.test.text", "name": "Text", "main": "t.wasm", "permissions": {"access": "write", "commands": ["text.create"]}}), &b.build(&body));
     let layers = layer_count(&s);
     ex(&mut s, "plugin.run", json!({"id": "org.test.text"}));
     assert_eq!(layer_count(&s), layers + 1);
