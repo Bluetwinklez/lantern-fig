@@ -19,6 +19,8 @@ mod select_layer;
 mod tree;
 
 pub use clipboard::paste;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use clipboard::{PasteJob, poll_images};
 use clipboard::{lantern_fig_svg_export, text_layers_text};
 use palette::palette;
 #[cfg(test)]

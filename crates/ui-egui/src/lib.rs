@@ -742,6 +742,9 @@ pub struct UiState {
     pub pending_open_frames: u8,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) pending_file_job: Option<pending_open::FileJob>,
+    /// Pasted images being read.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) paste_jobs: Vec<menus::PasteJob>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) export_flight: Option<export_panel::ExportFlight>,
     /// The enabled libraries being re-read on a worker, with the paths read.
@@ -963,6 +966,8 @@ impl Default for UiState {
             #[cfg(not(target_arch = "wasm32"))]
             pending_file_job: None,
             #[cfg(not(target_arch = "wasm32"))]
+            paste_jobs: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             export_flight: None,
             #[cfg(not(target_arch = "wasm32"))]
             library_job: None,
@@ -1052,6 +1057,8 @@ pub struct FigApp {
     /// System faces for scripts the built-in fonts lack were added (after the font scan), with
     /// faces for these CJK scripts ([`cjk`]) in this UI language's order.
     script_fonts: Option<(u8, &'static str)>,
+    /// Those faces on their way from their files.
+    font_job: Option<theme::FontJob>,
     /// The tab (uid) and document version whose names were last checked for CJK scripts.
     cjk_checked: Option<(u64, Arc<lantern_fig_doc::Document>)>,
     /// The language preference the UI strings follow (applied when it changes).

@@ -167,6 +167,23 @@ fn run_pending(app: &mut FigApp, pending: PendingOpen) -> Option<Value> {
     run_pending_with(app, pending, FigApp::run_user)
 }
 
+/// Run `command` with `run` in the document and on the page of `target`, whichever tab is in front.
+pub(crate) fn run_in_target(
+    app: &mut FigApp, target: ImportTarget, command: &'static str, params: Value,
+    run: impl FnOnce(&mut FigApp, &str, Value) -> Option<Value>,
+) -> Option<Value> {
+    let pending = PendingOpen {
+        label: String::new(),
+        params,
+        command,
+        target: Some(target),
+        read: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        roots: None,
+    };
+    run_pending_with(app, pending, run)
+}
+
 fn run_pending_with(
     app: &mut FigApp, pending: PendingOpen, run: impl FnOnce(&mut FigApp, &str, Value) -> Option<Value>,
 ) -> Option<Value> {

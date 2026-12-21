@@ -37,6 +37,7 @@ impl FigApp {
             worker: None,
             fonts_installed: false,
             script_fonts: None,
+            font_job: None,
             cjk_checked: None,
             language: None,
             field_focus: false,
@@ -123,7 +124,15 @@ impl FigApp {
             let lang = i18n::current().map_or("en", |l| l.code);
             if self.script_fonts != Some((cjk, lang)) {
                 self.script_fonts = Some((cjk, lang));
-                theme::install_fonts(ctx, true, cjk);
+                // Their files are read on a worker; a newer request takes over from one under way.
+                // (Tests lay out with them at once.)
+                self.font_job = if cfg!(any(test, target_arch = "wasm32")) { None } else { theme::FontJob::start(ctx, cjk) };
+                if self.font_job.is_none() {
+                    theme::install_fonts(ctx, true, cjk);
+                }
+            }
+            if self.font_job.as_ref().is_some_and(|job| job.install(ctx)) {
+                self.font_job = None;
             }
         }
         // egui's zoom is for the whole app and multiplies each window's own system scale, so the
@@ -244,6 +253,8 @@ impl FigApp {
         let paste = shortcuts::paste_events(self, &ctx);
         // A dialog that closed acts first, in the window it was opened from.
         self.poll_dialog(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        menus::poll_images(self);
         // Control requests run first so their results reflect this frame.
         crate::control::drain(self, &ctx);
         windows::requests(self, &ctx);

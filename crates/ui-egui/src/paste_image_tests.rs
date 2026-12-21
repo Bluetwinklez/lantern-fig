@@ -85,6 +85,17 @@ impl Win {
 
     /// `take_v`: something ahead of the app (a prototype's key trigger) consumes a V press.
     fn frame_with(&mut self, events: Vec<Event>, take_v: bool) {
+        self.draw(events, take_v);
+        // A pasted image is read on a worker: draw on until it is in.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !self.app.ui.paste_jobs.is_empty() {
+            assert!(std::time::Instant::now() < deadline, "the pasted image was read");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            self.draw(vec![], false);
+        }
+    }
+
+    fn draw(&mut self, events: Vec<Event>, take_v: bool) {
         self.time += 1.0 / 60.0;
         let input =
             RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))), time: Some(self.time), events, ..Default::default() };
@@ -196,6 +207,26 @@ fn cmd_v_pastes_an_image_copied_elsewhere() {
     w.app.session.execute("select.none", &json!({})).unwrap();
     w.cmd_v();
     assert_eq!(w.named("Pasted image"), 2, "and again");
+}
+
+#[test]
+fn a_pasted_image_is_read_on_a_worker_and_lands_in_the_file_it_was_pasted_in() {
+    let mut w = Win::new();
+    w.copy_image_elsewhere();
+    crate::menus::paste(&mut w.app, None, None);
+    assert_eq!((w.app.ui.paste_jobs.len(), w.named("Pasted image")), (1, 0), "the paste only queued the read");
+    // Another file comes to the front before the image is in, and the first one is edited.
+    let first = w.app.session.ds().unwrap().uid;
+    w.app.session.execute("shape.rectangle", &json!({"x": 300, "y": 0, "width": 5, "height": 5})).unwrap();
+    w.app.session.execute("file.new", &json!({"name": "Other"})).unwrap();
+    w.frame(vec![]);
+    let images = |uid: u64| {
+        let ds = w.app.session.docs.iter().find(|d| d.uid == uid).unwrap();
+        ds.doc.nodes().filter(|n| n.name == "Pasted image").count()
+    };
+    let front = w.app.session.ds().unwrap().uid;
+    assert_eq!((images(first), images(front)), (1, 0));
+    assert_ne!(first, front, "the file in front stays in front");
 }
 
 #[test]

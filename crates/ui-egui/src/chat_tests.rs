@@ -12,6 +12,19 @@ use crate::control::ControlReply;
 use lantern_fig_agent::ChatEvent;
 
 #[test]
+fn an_attached_image_is_decoded_on_a_worker_and_goes_with_the_request() {
+    let ctx = egui::Context::default();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(4, 4).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let mut chat = Chat::default();
+    chat.attach_png(&ctx, "Good".into(), png.into_inner());
+    chat.attach_png(&ctx, "Bad".into(), b"not an image".to_vec());
+    assert!(chat.images.is_empty(), "nothing is decoded here");
+    chat.poll_attachments(&ctx, true);
+    assert_eq!(chat.images.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Good"]);
+}
+
+#[test]
 fn streamed_text_and_tool_cards_fold_into_the_conversation() {
     let mut chat = Chat::default();
     chat.apply(ChatEvent::Text("Hel".into()));

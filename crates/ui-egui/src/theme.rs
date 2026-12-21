@@ -313,6 +313,48 @@ pub fn on_dark<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
 /// The lantern-fonts set embeds Noto Sans Arabic and Noto Sans Hebrew; with `system` off those
 /// built-in faces are the whole RTL fallback, so tests and releases do not depend on installed fonts.
 pub fn install_fonts(ctx: &Context, system: bool, cjk: u8) {
+    load_fonts(ctx, font_definitions(system, cjk));
+}
+
+/// Lay the interface out with `fonts`.
+fn load_fonts(ctx: &Context, fonts: FontDefinitions) {
+    // Through the runtime's font loader: it records what framework text reads of the definitions
+    // (the semibold family Lantern Fig defines), and a pass that installs them is laid out again.
+    lantern_ui::fonts::load(ctx, fonts);
+    crate::layers::invalidate_font_widths(ctx);
+}
+
+/// The system faces being read for the interface away from its thread (a CJK face is 10–20 MB):
+/// the interface keeps its fonts until they arrive.
+pub(crate) struct FontJob(std::sync::mpsc::Receiver<FontDefinitions>);
+
+impl FontJob {
+    /// Read the faces [`install_fonts`] would with `cjk`; `None` when no worker can start.
+    pub(crate) fn start(ctx: &Context, cjk: u8) -> Option<Self> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let repaint = ctx.clone();
+        let read = move || {
+            let _ = tx.send(font_definitions(true, cjk));
+            repaint.request_repaint_of(egui::ViewportId::ROOT);
+        };
+        std::thread::Builder::new().name("lantern-fig-ui-fonts".into()).spawn(read).ok()?;
+        Some(Self(rx))
+    }
+
+    /// Install the faces once they are read. Whether the job is over (it failed, too: the
+    /// interface keeps the fonts it has).
+    pub(crate) fn install(&self, ctx: &Context) -> bool {
+        match self.0.try_recv() {
+            Ok(fonts) => load_fonts(ctx, fonts),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => log::warn!("the interface's system fonts couldn't be read"),
+        }
+        true
+    }
+}
+
+/// The fonts [`install_fonts`] installs.
+fn font_definitions(system: bool, cjk: u8) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let find = |family: &str, style: &str| lantern_fig_text::LANTERN_FONTS.iter().find(|f| f.family == family && f.style == style).map(|f| f.bytes);
     let regular = find("Inter", "Regular");
@@ -390,10 +432,7 @@ pub fn install_fonts(ctx: &Context, system: bool, cjk: u8) {
             }
         }
     }
-    // Through the runtime's font loader: it records what framework text reads of the definitions
-    // (the semibold family Lantern Fig defines above), and a pass that installs them is laid out again.
-    lantern_ui::fonts::load(ctx, fonts);
-    crate::layers::invalidate_font_widths(ctx);
+    fonts
 }
 
 /// The system's colour emoji face. Desktop only: the web build draws no colour glyphs, and Noto
@@ -552,6 +591,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn system_faces_are_read_on_a_worker_and_installed_when_they_arrive() {
+        let ctx = Context::default();
+        let job = FontJob::start(&ctx, 0).expect("a worker");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !job.install(&ctx) {
+            assert!(std::time::Instant::now() < deadline, "the faces were read");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let brand = ui.painter().layout_no_wrap("Lantern Fig".into(), brand(20.0), Color32::WHITE);
+            assert!(brand.size().x > 0.0, "the interface's own families are defined with them");
+        });
+    }
 
     #[test]
     fn canvas_overlays_take_the_green_that_stands_out_on_the_page() {

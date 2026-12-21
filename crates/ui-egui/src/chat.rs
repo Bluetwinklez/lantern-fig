@@ -336,6 +336,8 @@ pub struct Chat {
     /// The installed command-line agents, and a check on its way.
     cli: Vec<(ApiKind, CliStatus)>,
     cli_check: Option<CliCheck>,
+    /// Images being decoded for the next request, in the order they were attached.
+    attaching: Vec<Receiver<Result<Attached, String>>>,
     /// The Advanced settings of the active connection are open.
     advanced: bool,
     /// Give the composer the keyboard on the next frame (the tab was just opened).
@@ -1130,38 +1132,44 @@ impl Chat {
 
     /// Attach an image (PNG, JPEG, WebP or GIF bytes) to the next request: scaled down to what
     /// vision models read, re-encoded as PNG, with a thumbnail for its chip.
-    pub(crate) fn attach_png(&mut self, ctx: &egui::Context, name: String, bytes: &[u8]) {
-        if self.images.len() >= MAX_IMAGES {
+    ///
+    /// The decoding is done on a worker ([`Self::poll_attachments`] takes the result).
+    pub(crate) fn attach_png(&mut self, ctx: &egui::Context, name: String, bytes: Vec<u8>) {
+        if self.images.len() + self.attaching.len() >= MAX_IMAGES {
             self.error = Some(trf("At most {count} images go with one request.", &[("count", &MAX_IMAGES)]));
             return;
         }
-        let decoded = match image::load_from_memory(bytes) {
-            Ok(i) => i,
-            Err(e) => {
-                self.error = Some(trf("{name} is not an image this app reads: {error}", &[("name", &name), ("error", &e)]));
-                return;
-            }
+        let (tx, rx) = channel();
+        let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+        let failed = name.clone();
+        let decode = move || {
+            let _ = tx.send(attached(name, &bytes));
+            repaint.request_repaint_of(viewport);
         };
-        let decoded = if decoded.width().max(decoded.height()) > IMAGE_SIDE {
-            decoded.resize(IMAGE_SIDE, IMAGE_SIDE, image::imageops::FilterType::Triangle)
-        } else {
-            decoded
-        };
-        let mut png = Vec::new();
-        if let Err(e) = decoded.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png) {
-            self.error = Some(trf("Can't attach {name}: {error}", &[("name", &name), ("error", &e)]));
-            return;
+        match std::thread::Builder::new().name("lantern-fig-attach".into()).spawn(decode) {
+            Ok(_) => self.attaching.push(rx),
+            Err(e) => self.error = Some(trf("Can't attach {name}: {error}", &[("name", &failed), ("error", &e)])),
         }
-        use base64::Engine as _;
-        let data = base64::engine::general_purpose::STANDARD.encode(&png);
-        let small = decoded.thumbnail(48, 48).to_rgba8();
-        let thumb = ctx.load_texture(
-            format!("agent-attachment-{}-{}", self.images.len(), data.len()),
-            egui::ColorImage::from_rgba_unmultiplied([small.width() as usize, small.height() as usize], small.as_raw()),
-            egui::TextureOptions::LINEAR,
-        );
-        self.images.push(Attachment { name, image: lantern_fig_agent::neutral::Image { mime: "image/png".into(), data }, thumb: Some(thumb) });
-        self.error = None;
+    }
+
+    /// Take the images decoded since the last frame, in the order they were attached; `wait` for
+    /// all of them (a request takes its images along).
+    pub(crate) fn poll_attachments(&mut self, ctx: &egui::Context, wait: bool) {
+        while let Some(rx) = self.attaching.first() {
+            let result = if wait { rx.recv().map_err(|_| TryRecvError::Disconnected) } else { rx.try_recv() };
+            match result {
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => log::warn!("agent attachment: the worker stopped"),
+                Ok(Err(why)) => self.error = Some(why),
+                Ok(Ok(Attached { name, data, thumb })) => {
+                    let thumb = ctx.load_texture(format!("agent-attachment-{}-{}", self.images.len(), data.len()), thumb, egui::TextureOptions::LINEAR);
+                    let image = lantern_fig_agent::neutral::Image { mime: "image/png".into(), data };
+                    self.images.push(Attachment { name, image, thumb: Some(thumb) });
+                    self.error = None;
+                }
+            }
+            self.attaching.remove(0);
+        }
     }
 
     // ---- Connections ----------------------------------------------------------------------
@@ -1389,6 +1397,7 @@ impl Chat {
     /// The conversation tab: the messages above, the composer pinned below.
     pub fn ui(&mut self, ui: &mut Ui) -> Option<Action> {
         self.poll();
+        self.poll_attachments(ui.ctx(), false);
         let mut action = None;
         self.header(ui, &mut action);
         let t = Tokens::get(ui.ctx());
@@ -3068,6 +3077,7 @@ fn send(app: &mut FigApp, ctx: &egui::Context) {
                     hidden.push_str(&format!("\n\n[Skill \"{}\": follow it for this request.]\n{}", sk.name, sk.body));
                 }
             }
+            app.chat.poll_attachments(ctx, true);
             let attachments = std::mem::take(&mut app.chat.images);
             let image_names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
             let images: Vec<lantern_fig_agent::neutral::Image> = attachments.into_iter().map(|a| a.image).collect();
@@ -3179,6 +3189,34 @@ fn refresh_selection(app: &mut FigApp) {
     };
 }
 
+/// An image ready to go with a request.
+struct Attached {
+    name: String,
+    /// The scaled-down PNG, base64.
+    data: String,
+    thumb: egui::ColorImage,
+}
+
+/// Decode, scale down and encode `bytes` for the model, or say why not (on a worker).
+fn attached(name: String, bytes: &[u8]) -> Result<Attached, String> {
+    let decoded = image::load_from_memory(bytes)
+        .map_err(|e| trf("{name} is not an image this app reads: {error}", &[("name", &name), ("error", &e)]))?;
+    let decoded = if decoded.width().max(decoded.height()) > IMAGE_SIDE {
+        decoded.resize(IMAGE_SIDE, IMAGE_SIDE, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let mut png = Vec::new();
+    decoded
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| trf("Can't attach {name}: {error}", &[("name", &name), ("error", &e)]))?;
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(&png);
+    let small = decoded.thumbnail(48, 48).to_rgba8();
+    let thumb = egui::ColorImage::from_rgba_unmultiplied([small.width() as usize, small.height() as usize], small.as_raw());
+    Ok(Attached { name, data, thumb })
+}
+
 fn is_paste_key(e: &egui::Event) -> bool {
     matches!(e, egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. } if modifiers.command && !modifiers.shift)
 }
@@ -3187,8 +3225,8 @@ fn is_paste_key(e: &egui::Event) -> bool {
 fn paste_image(app: &mut FigApp, ctx: &egui::Context, quiet: bool) {
     match app.services.clipboard_get_png() {
         Some(bytes) => {
-            let n = app.chat.images.len() + 1;
-            app.chat.attach_png(ctx, trf("Pasted image {n}", &[("n", &n)]), &bytes);
+            let n = app.chat.images.len() + app.chat.attaching.len() + 1;
+            app.chat.attach_png(ctx, trf("Pasted image {n}", &[("n", &n)]), bytes);
         }
         None if !quiet => app.chat.error = Some(tr("The clipboard holds no image.").to_string()),
         None => {}
@@ -3536,7 +3574,7 @@ fn attach_render(app: &mut FigApp, ctx: &egui::Context) {
         base64::engine::general_purpose::STANDARD.decode(d.trim()).map_err(|e| e.to_string())
     });
     match rendered {
-        Ok(bytes) => app.chat.attach_png(ctx, name, &bytes),
+        Ok(bytes) => app.chat.attach_png(ctx, name, bytes),
         Err(e) => app.chat.error = Some(trf("Can't render the selection: {error}", &[("error", &e)])),
     }
 }
@@ -3558,7 +3596,7 @@ fn take_dropped_images(app: &mut FigApp, ctx: &egui::Context, panel: egui::Rect)
     for f in dropped {
         let name = f.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr("Dropped image").to_string());
         match f.bytes() {
-            Ok(b) => app.chat.attach_png(ctx, name, &b),
+            Ok(b) => app.chat.attach_png(ctx, name, b),
             Err(e) => app.chat.error = Some(trf("Can't read {name}: {error}", &[("name", &name), ("error", &e)])),
         }
     }
