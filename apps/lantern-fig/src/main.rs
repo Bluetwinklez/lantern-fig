@@ -41,6 +41,7 @@ mod gamepad;
 mod graphics;
 mod launch_profile;
 mod nightly_session;
+mod opening;
 mod process_identity;
 mod profile_root;
 mod recovery;
@@ -57,6 +58,8 @@ mod apple_events_tests;
 mod args_tests;
 #[cfg(test)]
 mod graphics_tests;
+#[cfg(test)]
+mod opening_tests;
 #[cfg(test)]
 mod recovery_online_tests;
 #[cfg(test)]
@@ -109,6 +112,8 @@ struct App {
     /// When (app clock) the screens are looked up next.
     monitors_at: f64,
     scan_fonts_after_first_frame: bool,
+    /// The files this start opens, read once the home screen is on screen.
+    startup: opening::Startup,
 }
 
 /// How often the screens are looked up, in frames drawn anyway (seconds).
@@ -147,7 +152,14 @@ impl eframe::App for App {
                 self.monitors_at = now + MONITORS_EVERY;
                 fig.monitors = monitors(frame, ctx.pixels_per_point());
             }
-            control_server::drain_queue(&self.queue, &mut fig.control_queue);
+            self.startup.tick(fig, ctx);
+            if self.startup.poll(fig, &self.recovery) {
+                ctx.request_repaint();
+            }
+            // Agents and scripts act on this start's files: their requests wait for them.
+            if !self.startup.pending() {
+                control_server::drain_queue(&self.queue, &mut fig.control_queue);
+            }
             if let Some(files) = &mut self.files {
                 lantern_fig_ui_egui::windows::guard(fig, ctx, |fig| files.poll(fig, ctx));
             }
@@ -221,6 +233,14 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         lantern_fig_ui_egui::framework::before_ui(&ctx, &*frame);
         services::parented(frame, || with_app(|fig| lantern_fig_ui_egui::windows::guard(fig, &ctx, |fig| fig.ui(ui))));
+        if self.startup.waiting() {
+            // A start that fails before its second frame starts again on other graphics.
+            if ctx.cumulative_frame_nr() >= graphics::STARTUP_FRAMES {
+                with_app(|fig| self.startup.begin(fig, &ctx));
+            } else {
+                ctx.request_repaint();
+            }
+        }
         if std::mem::take(&mut self.scan_fonts_after_first_frame) {
             let repaint = ctx.clone();
             std::thread::spawn(move || {
@@ -479,19 +499,7 @@ fn main() -> eframe::Result {
     // report or retry prompt just like File > Open.
     lantern_fig_ui_egui::i18n::set(&session.prefs.language, lantern_fig_ui_egui::Services::system_language(&svc).as_deref());
     let mut fig = FigApp::new(session, Box::new(svc));
-    open_startup_files(&mut fig, &args.files);
     let session = &mut fig.session;
-    let mut opened: Vec<u64> = session.docs.iter().map(|d| d.uid).collect();
-    // Documents a crashed or killed run left unsaved come back; this run keeps its own copies.
-    let recovery_root = services::config_dir().map(|d| d.join("Recovery"));
-    let recovered = recovery_root.as_deref().map(|r| recovery::recover_all(r, session)).unwrap_or_default();
-    let mut copies = recovery_root.as_deref().and_then(recovery::Recovery::start);
-    let recovery_unavailable = recovery_root.is_some() && copies.is_none();
-    // Copies of online files stay until their files arrive from their servers.
-    if let Some(r) = copies.as_mut() {
-        r.adopt(recovered.waiting);
-    }
-    *recovery::lock(&recovery) = copies;
     // Plugins installed from a server's plugin directory live with the user's settings.
     session.plugins.install_dir = services::config_dir().map(|d| d.join("Plugins"));
     // Invite links open this app (Windows registers per user at run time; installed builds by
@@ -501,34 +509,15 @@ fn main() -> eframe::Result {
         session.live.links = lantern_fig_collab_net::links::system();
         session.invite_links_startup();
     }
-    let mut failed_open = None;
     // The windows and tabs from last time; preferences kept before windows were have only the
     // open files.
     let saved_main = session.prefs.session.windows.first().cloned();
-    let before: Vec<u64> = session.docs.iter().map(|d| d.uid).collect();
     let start = if saved_main.is_some() {
-        services::start_session(services::config_dir().as_deref(), session, args.fresh)
+        services::plan_start(services::config_dir().as_deref(), session, args.fresh)
     } else {
-        if reopens_files(first_run, session.prefs.start_on_home || args.fresh) {
-            for (path, e) in session.reopen_files() {
-                log::error!("{path}: {e}");
-                let name = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-                failed_open = Some(format!("{name}: {e}"));
-            }
-        }
         services::Start::Fresh
     };
-    // A file named on the command line stays in front.
-    if let Some(i) = opened.last().and_then(|uid| session.docs.iter().position(|d| d.uid == *uid)) {
-        session.active = i;
-    }
-    opened.extend(session.docs.iter().map(|d| d.uid).filter(|u| !before.contains(u)));
-    // The home screen offers the last session after a run that didn't get through restoring it;
-    // a restored online file on its way from its server is this run's file.
-    let offered = start == services::Start::Guarded;
-    if session.docs.is_empty() && opens_new_file(first_run, port.is_some()) && !offered && session.restore.joining().next().is_none() {
-        let _ = session.execute("file.new", &json!({}));
-    }
+    let reopen = saved_main.is_none() && reopens_files(first_run, session.prefs.start_on_home || args.fresh);
     if nightly {
         // The Launcher keeps the Nightly on the version it installed.
         fig.disable_updates();
@@ -538,23 +527,20 @@ fn main() -> eframe::Result {
     let own_roots = roots.is_some();
     let files = file_watch::Watch::start(wake(&ctx_slot), roots.clone());
     fig.automation_roots = roots;
-    fig.ui.home = offered;
-    // Files named on the command line or reopened are the user's too: their missing fonts are
-    // listed.
-    fig.ui.font_checks = opened;
-    fig.note_recovered(recovered.copies);
-    if let Some(message) = failed_open {
-        fig.show_error(message);
-    }
-    if !recovered.warnings.is_empty() {
-        fig.toast(recovered.warnings.join("\n"));
-    }
-    if recovery_unavailable {
-        fig.warn_recovery_write();
-    }
-    if let Some(link) = &args.join {
-        lantern_fig_ui_egui::live::open_invite(&mut fig, link);
-    }
+    // No file is read before the window is there: it opens on the home screen, and this start's
+    // files open once they are read (`opening`).
+    fig.ui.home = start == services::Start::Guarded;
+    let startup = opening::Startup::new(
+        &mut fig,
+        opening::Opening {
+            files: args.files,
+            join: args.join,
+            recovery_root: services::config_dir().map(|d| d.join("Recovery")),
+            start,
+            reopen,
+            new_file: opens_new_file(first_run, port.is_some()),
+        },
+    );
     let queue: Arc<Mutex<Vec<ControlRequest>>> = Arc::new(Mutex::new(Vec::new()));
     let mut control = None;
     if let Some(p) = port {
@@ -699,6 +685,7 @@ fn main() -> eframe::Result {
                 nightly_notice_pending,
                 monitors_at: 0.0,
                 scan_fonts_after_first_frame: true,
+                startup,
                 // The custom title bar's undecorated window must stay borderless, or its caption
                 // and border offset the content and the pointer on some Windows systems (#1343).
                 window_frame: window_frame::WindowFrame::new(custom_titlebar),

@@ -491,6 +491,25 @@ pub fn wait_for_ended_runs(root: &Path) {
     }
 }
 
+/// Read the copies [`recover_all`] is about to open (on a worker): those of runs that ended, in
+/// folders whose lock is free. It decides again which are this start's to open.
+pub fn read_ahead(root: &Path, ahead: &mut lantern_fig_engine::cmd::file::ReadAhead) {
+    let mut copy = |file: &Path| {
+        if file.extension().and_then(std::ffi::OsStr::to_str).is_some_and(is_native_extension) {
+            ahead.read_recovery(&file.to_string_lossy());
+        }
+    };
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            copy(&path);
+            continue;
+        }
+        let Ok(_lock) = lock_folder(&path) else { continue };
+        std::fs::read_dir(&path).into_iter().flatten().flatten().for_each(|file| copy(&file.path()));
+    }
+}
+
 /// Open the copies left by runs that ended without closing (folders under `root` whose lock is
 /// free, and copies directly in `root` from older versions) as unsaved documents. Each is kept
 /// until this run has its own copy of the document ([`Recovered::waiting`]); a copy of one of your

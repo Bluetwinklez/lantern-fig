@@ -53,6 +53,7 @@ impl FigApp {
             window_requests: Vec::new(),
             waiting: Vec::new(),
             monitors: Vec::new(),
+            starting: None,
             restore: crate::restore::Restore::default(),
             pending_dialog: None,
             pending_save_conflict: None,

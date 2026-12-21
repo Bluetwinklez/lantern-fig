@@ -188,7 +188,7 @@ pub(crate) fn keep(app: &mut FigApp, ctx: &Context) {
         }
     }
     // A window on its way out isn't how the app was left.
-    if app.ui.quit || app.session.restore.placing.is_some() {
+    if app.ui.quit || app.starting.is_some() || app.session.restore.placing.is_some() {
         return;
     }
     let session = snapshot(app);

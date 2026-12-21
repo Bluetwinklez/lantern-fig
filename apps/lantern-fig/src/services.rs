@@ -468,7 +468,21 @@ pub enum Start {
 /// or stay on offer (`session.restore` later, the home screen's button) when this run starts
 /// without them. A mark left by the last run means it never got through: this run doesn't try
 /// again by itself.
+#[cfg(test)]
 pub fn start_session(dir: Option<&Path>, session: &mut Session, fresh: bool) -> Start {
+    let start = plan_start(dir, session, fresh);
+    if start == Start::Restore {
+        if let Some(d) = dir {
+            mark_restoring(d, true);
+        }
+        restore_session(session);
+    }
+    start
+}
+
+/// The decision of a start, opening nothing yet: with [`Start::Restore`] the caller puts the
+/// restoring mark up ([`mark_restoring`]) and calls [`restore_session`].
+pub fn plan_start(dir: Option<&Path>, session: &mut Session, fresh: bool) -> Start {
     let crashed = dir.is_some_and(|d| d.join(RESTORING).exists());
     if let Some(d) = dir.filter(|_| crashed) {
         mark_restoring(d, false);
@@ -481,13 +495,14 @@ pub fn start_session(dir: Option<&Path>, session: &mut Session, fresh: bool) -> 
         session.restore.last = Some(saved);
         return if crashed { Start::Guarded } else { Start::Fresh };
     }
-    if let Some(d) = dir {
-        mark_restoring(d, true);
-    }
+    Start::Restore
+}
+
+/// Open the last run's windows and tabs.
+pub fn restore_session(session: &mut Session) {
     if let Err(e) = session.execute("session.restore", &json!({})) {
         log::error!("session restore: {e}");
     }
-    Start::Restore
 }
 
 /// Everything quitting keeps, all done when it returns (macOS then ends the process): the
@@ -495,7 +510,10 @@ pub fn start_session(dir: Option<&Path>, session: &mut Session, fresh: bool) -> 
 /// left, this run's recovery copies ([`Recovery::quit`](crate::recovery::Recovery::quit))
 /// and the live sessions' ends (one this app hosts tells everyone and stops; a joined one leaves).
 pub fn shutdown(app: &mut FigApp, dir: Option<&Path>, recovery: Option<crate::recovery::Recovery>) {
-    app.session.remember_open_files();
+    // Closed before this start's files opened: the next start opens them.
+    if app.starting.is_none() {
+        app.session.remember_open_files();
+    }
     app.session.remember_views();
     if let Some(dir) = dir {
         write_prefs(dir, &app.session.prefs);

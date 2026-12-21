@@ -367,6 +367,26 @@ pub(crate) fn wait_for_pending(app: &mut FigApp, ctx: &egui::Context, mut frame:
     }
 }
 
+/// Seconds this start's files may take before the card says they are on their way.
+const STARTING_CARD_AFTER: f64 = 0.5;
+
+/// The card over the home screen while this start's files are still being read.
+pub(crate) fn starting(app: &FigApp, ctx: &egui::Context) {
+    let Some(since) = app.starting else { return };
+    let waited = app.now_secs() - since;
+    if waited < STARTING_CARD_AFTER {
+        crate::repaint_in(ctx, STARTING_CARD_AFTER - waited);
+        return;
+    }
+    crate::dialogs::window("", ctx).id(egui::Id::unique("starting")).title_bar(false).movable(false).interactable(false).fade_in(false).show(
+        ctx,
+        |ui| {
+            ui.set_width(480.0);
+            ui.label(egui::RichText::new(tr("Opening the file…")).font(semibold(13.0)));
+        },
+    );
+}
+
 fn draw_pending(app: &FigApp, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     let running = app.ui.pending_file_job.as_ref().map(|job| &job.pending);

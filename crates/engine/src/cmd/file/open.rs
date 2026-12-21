@@ -78,6 +78,13 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(result) = open_existing(s, &path, boolean(p, "reload").unwrap_or(false)) {
         return result;
     }
+    let plain = variables.is_none() && !boolean(p, "higherFigLimits").unwrap_or(false);
+    if let Some(read) = plain.then(|| s.read_ahead.opened.remove(&path)).flatten() {
+        let mut read = read?;
+        // Tabs are numbered in the order they open, not in the order they were read.
+        read.doc.assign_new_uid();
+        return read.install(s);
+    }
     prepare_open_path(path, variables.as_ref(), boolean(p, "higherFigLimits").unwrap_or(false))?.install(s)
 }
 
@@ -162,6 +169,47 @@ impl PreparedOpen {
         let mut out = self.result;
         out["index"] = json!(s.active);
         Ok(out)
+    }
+}
+
+/// Files read and decoded before the command that opens them runs, away from the UI thread:
+/// `file.open`, `file.recover` and `collab.recoverFile` take theirs from here instead of reading
+/// it again ([`Session::read_ahead`]). Each is used once.
+#[derive(Default)]
+pub struct ReadAhead {
+    opened: std::collections::HashMap<String, Result<PreparedOpen>>,
+    recovered: std::collections::HashMap<String, Result<lantern_fig_format::Loaded>>,
+}
+
+impl ReadAhead {
+    /// Read the document at `path` for `file.open`.
+    pub fn read_document(&mut self, path: &str) {
+        if !self.opened.contains_key(path) {
+            let read = crate::guard::run("file.open", || prepare_open_path(path.to_string(), None, false));
+            self.opened.insert(path.to_string(), read);
+        }
+    }
+
+    /// Read the recovery copy at `path` for `file.recover`.
+    pub fn read_recovery(&mut self, path: &str) {
+        if !self.recovered.contains_key(path) {
+            let read = crate::guard::run("file.recover", || super::recovered(path));
+            self.recovered.insert(path.to_string(), read);
+        }
+    }
+
+    /// The recovery copy at `path`: as read before, else read now.
+    pub(crate) fn recovered(&mut self, path: &str) -> Result<lantern_fig_format::Loaded> {
+        self.recovered.remove(path).unwrap_or_else(|| super::recovered(path))
+    }
+
+    /// How many files it holds.
+    pub fn len(&self) -> usize {
+        self.opened.len() + self.recovered.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 

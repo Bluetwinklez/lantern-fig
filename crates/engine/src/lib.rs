@@ -176,6 +176,8 @@ pub struct Session {
     pub background: background::Background,
     /// Session restore: the last run's session while it is on offer, online files on their way.
     pub restore: restore::State,
+    /// Files a worker read for the commands about to open them.
+    pub read_ahead: cmd::file::ReadAhead,
     /// Live agent events (comment changes), shared with the control channel's `events.poll`.
     pub events: Arc<events::EventLog>,
     /// Events recorded inside a group: (kind, document, path, data).

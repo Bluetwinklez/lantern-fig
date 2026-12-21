@@ -44,7 +44,7 @@ pub(crate) use load::{load_fig_pasted, read_capped, recovered, recovered_documen
 pub use open::MAX_RECENT;
 #[cfg(not(target_arch = "wasm32"))]
 pub use open::{ImportDestination, ImportedEdit};
-pub use open::{PreparedOpen, RefreshFailure};
+pub use open::{PreparedOpen, ReadAhead, RefreshFailure};
 #[cfg(test)]
 use open::append_pages;
 pub(crate) use open::open;
@@ -221,7 +221,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     ),
                     None => {
                         let path = req_string("file.recover", p, "path")?;
-                        (recovered(&path)?, Some(path))
+                        (s.read_ahead.recovered(&path)?, Some(path))
                     }
                 };
                 let warnings = std::mem::take(&mut loaded.issues);

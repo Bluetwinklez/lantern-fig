@@ -1084,6 +1084,9 @@ pub struct FigApp {
     /// The screens there are, `[x, y, width, height]` in screen points (the app says; none known
     /// in the browser and in tests): restored windows open on them.
     pub monitors: Vec<[f32; 4]>,
+    /// This start's files are still being read behind the home screen, since this time (app clock):
+    /// the saved session stays as it is until they are open.
+    pub starting: Option<f64>,
     /// Keeping and restoring the session.
     restore: restore::Restore,
     /// Native dialogs complete asynchronously so their modal event loop never re-enters winit.

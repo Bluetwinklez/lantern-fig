@@ -533,7 +533,7 @@ fn recover_file(s: &mut Session, p: &Value) -> Result<Value> {
     if s.prefs.online_files.get(i).is_some_and(|f| s.online_session(f).is_some()) {
         return Err(bad(CMD, "this file is open already"));
     }
-    let loaded = crate::cmd::file::recovered(&path)?;
+    let loaded = s.read_ahead.recovered(&path)?;
     // Open locally instead if reconciling could drop image data or detach carried history from its source.
     if loaded.images_omitted > 0 || !loaded.carried.is_empty() {
         return Err(EngineError::Other(format!("the recovery copy has unloaded content; open it locally\n{}", loaded.issues.join("\n"))));
