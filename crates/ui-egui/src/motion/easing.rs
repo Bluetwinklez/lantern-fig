@@ -138,6 +138,7 @@ pub(crate) fn editor(ui: &mut Ui, rect: Rect, salt: &str, label_x: f32, ease: Ea
     for (i, label) in [tr("Curve"), tr("Spring")].iter().enumerate() {
         let tab = Rect::from_min_size(pos2(tabs.left() + 2.0 + i as f32 * (w - 4.0) / 2.0, tabs.top() + 2.0), vec2((w - 4.0) / 2.0, 20.0));
         let resp = ui.interact(tab, ui.scope_id().with(("ease_tab", salt, i)), Sense::click());
+        crate::a11y::named_button(&resp, label);
         let sel = (i == 1) == spring;
         if sel {
             ui.painter().rect_filled(tab, CornerRadius::same(5), t.panel);
@@ -286,6 +287,7 @@ fn curve_graph(ui: &mut Ui, rect: Rect, salt: &str, ease: Ease, t: &Tokens) -> E
         let pos = to_s(c[2 * i], c[2 * i + 1]);
         let hr = Rect::from_center_size(pos, vec2(18.0, 18.0));
         let resp = ui.interact(hr, ui.scope_id().with(("ease_handle", salt, i)), Sense::drag());
+        crate::a11y::named_button(&resp, &format!("{} {}", tr("Easing"), i + 1));
         if resp.hovered() || resp.dragged() {
             ui.ctx().set_cursor_icon(if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
         }
@@ -336,6 +338,7 @@ fn spring_graph(ui: &mut Ui, rect: Rect, salt: &str, ease: Ease, t: &Tokens) -> 
     let hr = Rect::from_center_size(pos, vec2(16.0, 16.0));
     let hid = ui.scope_id().with(("ease_sh", salt));
     let resp = ui.interact(hr, hid, Sense::drag());
+    crate::a11y::named_button(&resp, &tr("Easing"));
     let mut out = EaseChange::default();
     if resp.hovered() || resp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);

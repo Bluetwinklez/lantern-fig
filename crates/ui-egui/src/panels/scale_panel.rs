@@ -134,6 +134,7 @@ fn anchor_picker(ui: &mut Ui, cur: (u8, u8)) -> Option<(u8, u8)> {
             let c = pos2(r.min.x + 8.0 + f32::from(col) * 16.0, r.min.y + 8.0 + f32::from(row) * 16.0);
             let hit = Rect::from_center_size(c, vec2(16.0, 16.0));
             let resp = ui.interact(hit, Id::unique(("scale_anchor_dot", col, row)), Sense::click());
+            crate::a11y::named_button(&resp, &format!("{} {},{}", crate::i18n::tr("Anchor"), col + 1, row + 1));
             let on = (col, row) == cur;
             if on {
                 ui.painter().rect_filled(Rect::from_center_size(c, vec2(7.0, 7.0)), CornerRadius::same(2), t.accent);

@@ -639,6 +639,7 @@ fn hover_button(ui: &mut Ui, id: Id, icon: Icon, show: bool, tip: &str) -> egui:
     let t = Tokens::get(ui.ctx());
     let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
     let resp = ui.interact(r, id, Sense::click());
+    crate::a11y::button(&resp, tip);
     if !show {
         return resp;
     }

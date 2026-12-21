@@ -610,6 +610,7 @@ fn interactions(app: &mut FigApp, ui: &mut Ui, doc: &Document, page: NodeId, nod
         let (r, _) = ui.allocate_exact_size(vec2(w, 44.0), Sense::hover());
         let body = Rect::from_min_max(pos2(r.min.x + PAD - 6.0, r.min.y + 2.0), pos2(r.max.x - 40.0, r.max.y - 2.0));
         let resp = ui.interact(body, ui.scope_id().with(("proto_it", id, i)), Sense::click());
+        crate::a11y::named_button(&resp, &format!("{}: {}", trigger_summary(&it.trigger), it.actions.iter().map(|a| action_summary(doc, a)).collect::<Vec<_>>().join(", ")));
         let active = open == Some((id, i));
         if active {
             ui.painter().rect_filled(body, CornerRadius::same(5), t.selected_row);

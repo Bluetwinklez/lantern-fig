@@ -346,6 +346,7 @@ fn ruler(app: &mut FigApp, ui: &mut Ui, header: Rect, t: &Tokens, settings: &Tim
         tick = tick.saturating_add(minor.max(1));
     }
     let rresp = ui.interact(ruler, ui.scope_id().with("motion_ruler"), Sense::click_and_drag());
+    a11y::named_button(&rresp, &tr("Timeline ruler"));
     if rresp.clicked() || rresp.dragged() {
         app.ui.motion.scrubbing = true;
     }
@@ -565,12 +566,15 @@ fn draw_layer_row(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f: &Row
     let ar = Rect::from_center_size(c, vec2(ROW_ICON, ROW_ICON));
     let chevron = if app.ui.motion.folded.contains(&row.node) { Icon::ChevronRight } else { Icon::Chevron };
     crate::icons::paint(ui.painter(), Rect::from_center_size(c, vec2(13.0, 13.0)), chevron, t.icon_secondary);
-    if ui.interact(ar, ui.scope_id().with(("motion_fold", i)), Sense::click()).clicked() {
+    let fold = ui.interact(ar, ui.scope_id().with(("motion_fold", i)), Sense::click());
+    a11y::named_button(&fold, &format!("{}: {}", tr("Collapse layers"), row.label));
+    if fold.clicked() {
         acts.push(Act::Fold(row.node));
     }
     // Row click covers the left column only, so the summary bar keeps its drags.
     let left_row = Rect::from_min_max(pos2(body.min.x, y), pos2(body.min.x + LEFT_W, y + ROW_H));
     let lresp = ui.interact(left_row, ui.scope_id().with(("motion_layer", i)), Sense::click());
+    a11y::named_button(&lresp, &row.label);
     if lresp.clicked() {
         acts.push(Act::Click(SelItem::Layer(row.node), shift));
     }
@@ -637,13 +641,16 @@ fn draw_layer_row(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f: &Row
             acts.push(Act::EndEdit);
         }
     }
+    // Always there (only its icon waits for the pointer), so the keyboard and a screen reader reach it.
+    let shown = app.session.doc().ok().and_then(|d| d.node(row.node)).is_none_or(|n| n.visible);
     if ui.rect_contains_pointer(rect) {
-        let shown = app.session.doc().ok().and_then(|d| d.node(row.node)).is_none_or(|n| n.visible);
         let eye_icon = if shown { Icon::Eye } else { Icon::EyeOff };
         crate::icons::paint(ui.painter(), Rect::from_center_size(eye.center(), vec2(13.0, 13.0)), eye_icon, t.icon_secondary);
-        if ui.interact(eye, ui.scope_id().with(("motion_layer_eye", i)), Sense::click()).clicked() {
-            acts.push(Act::ToggleVisible(row.node));
-        }
+    }
+    let eye_resp = ui.interact(eye, ui.scope_id().with(("motion_layer_eye", i)), Sense::click());
+    a11y::named_button(&eye_resp, &format!("{}: {}", tr("Toggle visibility"), row.label));
+    if eye_resp.clicked() {
+        acts.push(Act::ToggleVisible(row.node));
     }
 }
 
@@ -678,7 +685,9 @@ fn draw_property_keys(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f: 
     let prev = keys.iter().copied().filter(|k| *k < app.ui.motion.playhead_ms as u32).max();
     let next = keys.iter().copied().filter(|k| *k > app.ui.motion.playhead_ms as u32).min();
     let on_key = keys.contains(&(app.ui.motion.playhead_ms.max(0.0) as u32));
-    if ui.interact(pr, ui.scope_id().with(("motion_prev", i)), Sense::click()).clicked()
+    let prev_resp = ui.interact(pr, ui.scope_id().with(("motion_prev", i)), Sense::click());
+    a11y::named_button(&prev_resp, &format!("{}: {}", tr("Previous keyframe"), row.label));
+    if prev_resp.clicked()
         && let Some(p) = prev
     {
         acts.push(Act::Seek(p));
@@ -686,6 +695,7 @@ fn draw_property_keys(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f: 
     let pc = if prev.is_some() { t.icon_secondary } else { t.text_tertiary };
     crate::icons::paint(ui.painter(), Rect::from_center_size(pr.center(), vec2(11.0, 11.0)), Icon::ChevronLeft, pc);
     let dresp = ui.interact(dr, ui.scope_id().with(("motion_diamond", i)), Sense::click());
+    a11y::named_button(&dresp, &format!("{}: {}", tr("Toggle keyframe"), row.label));
     // Lit whenever the track already has a keyframe (it is animated); the diamond is solid only while
     // the playhead is parked on one.
     let has_keys = !keys.is_empty();
@@ -704,7 +714,9 @@ fn draw_property_keys(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f: 
     if dresp.clicked() {
         acts.push(Act::ToggleKey(row.node, prop_of(row)));
     }
-    if ui.interact(nr, ui.scope_id().with(("motion_next", i)), Sense::click()).clicked()
+    let next_resp = ui.interact(nr, ui.scope_id().with(("motion_next", i)), Sense::click());
+    a11y::named_button(&next_resp, &format!("{}: {}", tr("Next keyframe"), row.label));
+    if next_resp.clicked()
         && let Some(p) = next
     {
         acts.push(Act::Seek(p));
@@ -718,9 +730,11 @@ fn draw_property_keys(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f: 
     if ui.rect_contains_pointer(rect) {
         let eye_icon = if visible { Icon::Eye } else { Icon::EyeOff };
         crate::icons::paint(ui.painter(), Rect::from_center_size(eye.center(), vec2(13.0, 13.0)), eye_icon, t.icon_secondary);
-        if ui.interact(eye, ui.scope_id().with(("motion_track_eye", i)), Sense::click()).clicked() {
-            acts.push(Act::ToggleTrackVisible(row.node, prop_of(row)));
-        }
+    }
+    let track_eye = ui.interact(eye, ui.scope_id().with(("motion_track_eye", i)), Sense::click());
+    a11y::named_button(&track_eye, &format!("{}: {}", tr("Toggle visibility"), row.label));
+    if track_eye.clicked() {
+        acts.push(Act::ToggleTrackVisible(row.node, prop_of(row)));
     }
     if rresp.double_clicked()
         && let Some(p) = rresp.interact_pointer_pos()
@@ -802,6 +816,7 @@ fn draw_property_track(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f:
         let hit = Rect::from_center_size(c, vec2(KF_R * 2.0 + 6.0, KF_R * 2.0 + 6.0));
         // Keyed by index, not time: an id that changes mid-drag drops the drag.
         let kresp = ui.interact(hit, ui.scope_id().with(("motion_kf", i, ki)), Sense::click_and_drag());
+        a11y::named_button(&kresp, &format!("{}: {} {}", tr("Keyframe"), row.label, time));
         let selected = lit.contains(&time);
         // Two states: selected is a solid accent diamond; every other key is a hollow one with the same
         // accent outline — green either way, never a dim grey.
@@ -858,6 +873,7 @@ fn draw_clip_row(app: &mut FigApp, ui: &mut Ui, row: &Row, g: &RowGeom, f: &RowF
     // the pointer's total delta, so frames never accumulate drift and a middle drag never changes the
     // length.
     let cresp = ui.interact(r, ui.scope_id().with(("motion_clip", i)), Sense::click_and_drag());
+    a11y::named_button(&cresp, &tr("Clip"));
     // 8 pt in from each end trims that end; the middle moves. Capped at half the width so a clip
     // narrower than 16 pt still has two ends instead of one big zone.
     let edge = EDGE_HIT.min((b - a).max(1.0) / 2.0);

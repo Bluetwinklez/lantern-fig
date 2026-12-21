@@ -510,6 +510,7 @@ fn tiles(ui: &mut Ui, w: f32, src: &Source, list: &[Tile], thumbs: &Thumbs, want
                 Id::unique(("asset", src, item.id.0)),
                 Sense::click_and_drag(),
             );
+            crate::a11y::named_button(&resp, &item.name);
             ui.painter().rect_filled(r, CornerRadius::same(6), t.field);
             if resp.hovered() {
                 ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, COMPONENT), egui::StrokeKind::Inside);
