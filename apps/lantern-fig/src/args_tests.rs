@@ -93,3 +93,12 @@ fn allowed_servers_confine_with_the_roots_and_never_carry_a_key() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn help_is_a_request_not_an_unknown_option() {
+    use crate::args::wants_help;
+    assert!(wants_help(&args(&["--help"])));
+    assert!(wants_help(&args(&["a.svg", "-h"])));
+    assert!(!wants_help(&args(&["--", "--help"])), "after `--` it is a file");
+    assert!(!wants_help(&args(&["a.svg"])));
+}

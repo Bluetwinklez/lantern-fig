@@ -80,6 +80,15 @@ pub fn file_url_path(arg: &str) -> Option<String> {
     Some(if cfg!(windows) && drive { path.get(1..).unwrap_or_default().to_string() } else { path })
 }
 
+/// What `--help` prints, and what follows an unknown option.
+pub const USAGE: &str = "Usage: lantern-fig [--control PORT] [--automation-read-root DIR]... [--automation-write-root DIR]... [--automation-allow-server URL]... [FILE | lantern-fig://join?...]...";
+
+/// Whether the arguments ask for help: `--help` or `-h` before a `--` (after which every argument
+/// is a file name).
+pub fn wants_help(args: &[String]) -> bool {
+    args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--help" || a == "-h")
+}
+
 /// Read the arguments after the program name.
 pub fn parse(args: &[String]) -> Args {
     let mut out = Args::default();

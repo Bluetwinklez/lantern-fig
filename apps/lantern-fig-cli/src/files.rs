@@ -27,9 +27,22 @@ pub fn load(path: &str, io: &mut Io) -> CliResult<Document> {
     Ok(doc)
 }
 
+/// "can't open <path>" with the reason in plain words: the path is not said twice, and a zip
+/// library's own wording ("EOCD") becomes "damaged".
+pub(crate) fn open_failure(path: &str, why: &str) -> CliError {
+    let why = why.strip_prefix(&format!("{path}: ")).unwrap_or(why);
+    let lower = why.to_ascii_lowercase();
+    let why = if lower.contains("eocd") || lower.contains("zip archive") || lower.contains("not a zip") {
+        format!("the file is damaged or is not a document of this kind ({why})")
+    } else {
+        why.to_string()
+    };
+    CliError::Failed(format!("can't open {path}: {why}"))
+}
+
 /// The document with the loader's notes (repairs of a damaged file, or import warnings).
 pub(crate) fn load_noted(path: &str) -> CliResult<(Document, Vec<String>)> {
-    lantern_fig_engine::cmd::file::load(path).map_err(|e| CliError::Failed(format!("can't open {path}: {e}")))
+    lantern_fig_engine::cmd::file::load(path).map_err(|e| open_failure(path, &e.to_string()))
 }
 
 fn ext(path: &str) -> String {
@@ -224,7 +237,7 @@ pub fn write_doc_carrying(
         "pdf" => page_pdf(doc, page, &PrintSettings::default())?,
         "fig" => fig_bytes(doc, out, strict, losses, io)?,
         "penpot" => penpot_bytes(doc, out, strict, losses, io)?,
-        other => return Err(CliError::Usage(format!("unknown output format `.{other}` (lantern-fig, json, svg, png, jpg, webp, pdf, fig, penpot)"))),
+        other => return Err(CliError::Usage(format!("unknown output format `.{other}` (.lfig, .json, .svg, .png, .jpg, .webp, .pdf, .fig, .penpot; use `export` for .xml)"))),
     };
     write(out, &bytes)
 }
@@ -500,7 +513,7 @@ fn refuse_dropping_images_from_script(input: Option<(&str, usize)>, active: &lan
 }
 
 pub fn convert(input: &str, out: &str, page: Option<&str>, strict: bool, io: &mut Io) -> CliResult<i32> {
-    let (loaded, _) = lantern_fig_engine::cmd::file::load_path(input, None).map_err(|e| CliError::Failed(format!("can't open {input}: {e}")))?;
+    let (loaded, _) = lantern_fig_engine::cmd::file::load_path(input, None).map_err(|e| open_failure(input, &e.to_string()))?;
     refuse_dropping_images(input, out, loaded.images_past_budget)?;
     if ext(input) == "penpot" {
         for note in &loaded.issues {
@@ -536,6 +549,11 @@ pub fn parse_script(text: &str) -> Result<Vec<BatchStep>, String> {
         }
         Ok(v @ Value::Object(_)) => vec![v],
         Ok(_) => return Err("a script is an array of {\"command\", \"params\"} objects".into()),
+        // A script that starts like an array is one document: its own error says where it went
+        // wrong, where reading it as lines would only report the first line's.
+        Err(e) if text.trim_start().starts_with('[') => {
+            return Err(format!("the script is not valid JSON: {e}"));
+        }
         Err(_) => text
             .lines()
             .enumerate()
@@ -571,7 +589,7 @@ pub fn run_script(script: &str, input: Option<&str>, out: Option<&str>, strict: 
     let (mut s, input_images_left_out) = match input {
         Some(path) => {
             let mut s = Session::empty();
-            s.execute("file.open", &json!({"path": path})).map_err(|e| CliError::Failed(format!("can't open {path}: {e}")))?;
+            s.execute("file.open", &json!({"path": path})).map_err(|e| open_failure(path, &e.to_string()))?;
             let left_out = s.ds().map_err(|e| CliError::Failed(e.to_string()))?.images_lost_saving_to(path).unwrap_or(0);
             (s, left_out)
         }
@@ -626,7 +644,7 @@ pub fn connect_publish(file: &str, mappings: &str, dry_run: bool, io: &mut Io) -
         return Err(CliError::Usage(format!("{file}: connect publish saves code links in a .lfig or .figcraft file")));
     }
     let mut s = Session::empty();
-    s.execute("file.open", &json!({"path": file})).map_err(|e| CliError::Failed(format!("can't open {file}: {e}")))?;
+    s.execute("file.open", &json!({"path": file})).map_err(|e| open_failure(file, &e.to_string()))?;
     let r = s.execute("codeConnect.import", &json!({"path": mappings})).map_err(|e| CliError::Failed(format!("{mappings}: {e}")))?;
     for w in r["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         errln!(io, "warning: {w}");
@@ -978,5 +996,25 @@ mod tests {
         assert!(refuse_dropping_images_from_script(Some((input, 3)), active, other.to_str().unwrap()).is_ok());
         assert!(refuse_dropping_images_from_script(Some((input, 0)), active, input).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod polish_tests {
+    use super::*;
+
+    #[test]
+    fn the_path_is_said_once_and_zip_jargon_is_translated() {
+        let CliError::Failed(m) = open_failure("a.lfig", "a.lfig: The system cannot find the file") else { panic!() };
+        assert_eq!(m, "can't open a.lfig: The system cannot find the file");
+        let CliError::Failed(m) = open_failure("a.lfig", "invalid Zip archive: Could not find EOCD") else { panic!() };
+        assert!(m.contains("damaged") && m.starts_with("can't open a.lfig"), "{m}");
+    }
+
+    #[test]
+    fn a_broken_script_array_reports_its_own_error() {
+        let e = parse_script("[{\"command\": \"a\"},\n{\"command\": ]").unwrap_err();
+        assert!(e.starts_with("the script is not valid JSON"), "{e}");
+        assert!(parse_script("{\"command\":\"a\"}\n{\"command\":\"b\"}").is_ok(), "json lines still read");
     }
 }

@@ -418,11 +418,13 @@ fn main() -> eframe::Result {
         );
         return Ok(());
     }
+    if args::wants_help(&args) {
+        println!("{}", args::USAGE);
+        return Ok(());
+    }
     let args = args::parse(&args);
     if let Some(flag) = args.unknown.first() {
-        eprintln!(
-            "Lantern Fig: unknown option {flag}\nUsage: lantern-fig [--control PORT] [--automation-read-root DIR]... [--automation-write-root DIR]... [--automation-allow-server URL]... [FILE | lantern-fig://join?...]..."
-        );
+        eprintln!("Lantern Fig: unknown option {flag}\n{}", args::USAGE);
         std::process::exit(2);
     }
     let roots = match args.roots() {

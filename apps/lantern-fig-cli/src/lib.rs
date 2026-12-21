@@ -140,15 +140,36 @@ fn commands(as_json: bool, filter: Option<&str>, io: &mut Io) {
     if as_json {
         let v: Vec<Value> = list
             .iter()
-            .map(|c| json!({"id": c.id, "label": c.label, "params": c.params, "menu": c.menu(), "shortcut": c.shortcut(), "undoable": c.history}))
+            .map(|c| json!({"id": c.id, "label": c.label, "params": c.params, "menu": c.menu(), "shortcut": c.shortcut().map(host_shortcut), "undoable": c.history}))
             .collect();
         outln!(io, "{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         return;
     }
     for c in list {
-        let sc = c.shortcut().map(|s| format!(" ({s})")).unwrap_or_default();
+        let sc = c.shortcut().map(|s| format!(" ({})", host_shortcut(s))).unwrap_or_default();
         let undo = if c.history { "*" } else { "" };
         outln!(io, "{}{undo}  {}{sc}\n    {}", c.id, c.label, c.params);
+    }
+}
+
+/// A shortcut in the notation of the keymap (where `Cmd` is the primary key) as this computer
+/// names its keys: `Ctrl+Alt+S` outside macOS.
+pub(crate) fn host_shortcut(shortcut: &str) -> String {
+    lantern_fig_engine::keymap::display(shortcut, lantern_fig_engine::keymap::Platform::current())
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use lantern_fig_engine::keymap::{Platform, display};
+
+    #[test]
+    fn the_primary_key_is_named_for_the_host() {
+        assert_eq!(display("Alt+Cmd+S", Platform::Other), "Ctrl+Alt+S");
+        assert_eq!(display("Cmd+N", Platform::Other), "Ctrl+N");
+        assert!(!super::host_shortcut("Cmd+N").is_empty());
+        if cfg!(not(target_os = "macos")) {
+            assert_eq!(super::host_shortcut("Alt+Cmd+S"), "Ctrl+Alt+S");
+        }
     }
 }
 
