@@ -111,11 +111,11 @@ impl Tokens {
             border: Color32::from_rgb(0xE6, 0xE6, 0xE6),
             border_strong: Color32::from_rgb(0xD9, 0xD9, 0xD9),
             text: Color32::from_rgb(0x1E, 0x1E, 0x1E),
-            // 4.7:1 on fields and hovered rows (#F5F5F5), 4.6:1 on selected rows: WCAG AA.
-            text_secondary: Color32::from_rgb(0x6E, 0x6E, 0x6E),
-            // Dim text: 3.2:1 on the selected component row (#F1E9FF, the tightest of the
-            // rows it lands on; #8A8A8A was 2.93:1 there), still dimmer than secondary text.
-            text_tertiary: Color32::from_rgb(0x84, 0x84, 0x84),
+            // 7.2:1 or more on every row it lands on, so dim text below it can still pass AA.
+            text_secondary: Color32::from_rgb(0x4D, 0x4D, 0x4D),
+            // Dim text: 4.88:1 on the selected component row (#F1E9FF, the tightest of the
+            // rows it lands on), 4.5:1 or more everywhere: WCAG AA, still dimmer than secondary text.
+            text_tertiary: Color32::from_rgb(0x66, 0x66, 0x66),
             icon: Color32::from_rgb(0x1E, 0x1E, 0x1E),
             icon_secondary: Color32::from_rgb(0x75, 0x75, 0x75),
             hover: Color32::from_rgb(0xF5, 0xF5, 0xF5),
@@ -160,8 +160,9 @@ impl Tokens {
             border: Color32::from_rgb(0x44, 0x44, 0x44),
             border_strong: Color32::from_rgb(0x55, 0x55, 0x55),
             text: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            text_secondary: Color32::from_rgb(0xB3, 0xB3, 0xB3),
-            text_tertiary: Color32::from_rgb(0x88, 0x88, 0x88),
+            text_secondary: Color32::from_rgb(0xCC, 0xCC, 0xCC),
+            // 4.9:1 on the selected row (#164236), the tightest; secondary stays brighter.
+            text_tertiary: Color32::from_rgb(0xAB, 0xAB, 0xAB),
             icon: Color32::from_rgb(0xF5, 0xF5, 0xF5),
             icon_secondary: Color32::from_rgb(0xB3, 0xB3, 0xB3),
             hover: Color32::from_rgb(0x38, 0x38, 0x38),
@@ -569,7 +570,7 @@ mod tests {
             // selected rows, still dimmer than secondary text.
             for bg in [t.panel, t.field, t.hover, t.selected_row, t.selected_row_child, t.component_row, t.component_row_child] {
                 let ratio = c(t.text_tertiary).contrast(c(bg));
-                assert!(ratio >= 3.0, "{theme}: dim text {:?} on {bg:?} is {ratio:.2}:1", t.text_tertiary);
+                assert!(ratio >= 4.5, "{theme}: dim text {:?} on {bg:?} is {ratio:.2}:1", t.text_tertiary);
                 assert!(ratio < c(t.text_secondary).contrast(c(bg)), "{theme}: dim text reads dimmer than secondary text");
             }
             // Selected text (renaming a page or layer, any text box) on the selection highlight.
