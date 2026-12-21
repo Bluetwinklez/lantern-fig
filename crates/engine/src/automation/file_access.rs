@@ -112,8 +112,15 @@ impl Roots {
     /// The folders as JSON, resolved: `{read: [every folder that may be read], write: [the write roots]}`.
     pub fn to_json(&self) -> serde_json::Value {
         let list = |v: &[PathBuf]| v.iter().map(|p| shown(p)).collect::<Vec<_>>();
+        let mut readable = [self.read.as_slice(), self.write.as_slice()].concat();
+        let mut seen = Vec::new();
+        readable.retain(|p| {
+            let fresh = !seen.contains(p);
+            seen.push(p.clone());
+            fresh
+        });
         serde_json::json!({
-            "read": list(&[self.read.as_slice(), self.write.as_slice()].concat()),
+            "read": list(&readable),
             "write": list(&self.write),
             "allowedServers": self.allowed_servers
         })

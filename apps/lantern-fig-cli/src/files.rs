@@ -123,6 +123,12 @@ fn children(doc: &Document, page: NodeId) -> Vec<NodeId> {
 /// Render a page's content (with the page background) at `scale`, shrinking to fit 16384 px.
 pub fn render_page(doc: &Document, page: NodeId, scale: f64) -> CliResult<lantern_fig_render::Pixmap> {
     let b = doc.page_content_bounds(page).ok_or_else(|| CliError::Failed("the page is empty: nothing to render".into()))?;
+    if !(b.x0.is_finite() && b.y0.is_finite() && b.width().is_finite() && b.height().is_finite()) {
+        return Err(CliError::Failed("the page bounds are not finite numbers: nothing to render".into()));
+    }
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(CliError::Usage(format!("the scale must be a positive number, not {scale}")));
+    }
     let (width, height) = ((b.width() * scale).ceil().max(1.0), (b.height() * scale).ceil().max(1.0));
     lantern_fig_render::check_pixels(width, height).map_err(CliError::Failed)?;
     let side = b.width().max(b.height()).max(1e-6);
@@ -237,7 +243,13 @@ pub fn write_doc_carrying(
         "pdf" => page_pdf(doc, page, &PrintSettings::default())?,
         "fig" => fig_bytes(doc, out, strict, losses, io)?,
         "penpot" => penpot_bytes(doc, out, strict, losses, io)?,
-        other => return Err(CliError::Usage(format!("unknown output format `.{other}` (.lfig, .json, .svg, .png, .jpg, .webp, .pdf, .fig, .penpot; use `export` for .xml)"))),
+        "xml" => {
+            let setting = ExportSetting { format: ExportFormat::from_ext("xml").unwrap_or_default(), ..Default::default() };
+            let (bytes, warnings) = lantern_fig_engine::cmd::file::export_file(doc, &children(doc, page), &setting, 1.0).map_err(|e| CliError::Failed(e.to_string()))?;
+            notes(out, warnings, strict, io)?;
+            bytes
+        }
+        other => return Err(CliError::Usage(format!("unknown output format `.{other}` (.lfig, .json, .svg, .png, .jpg, .webp, .pdf, .xml, .fig, .penpot)"))),
     };
     write(out, &bytes)
 }
