@@ -447,11 +447,26 @@ pub(crate) fn system_fallbacks(
 pub fn font_data(face: &lantern_fig_text::Face) -> FontData {
     let bytes: &'static [u8] = match &face.bytes {
         lantern_fig_text::fontdb::FontBytes::Static(b) => b,
-        lantern_fig_text::fontdb::FontBytes::Shared(v) => Box::leak(Box::new(v.clone())).as_slice(),
+        lantern_fig_text::fontdb::FontBytes::Shared(v) => shared_font_bytes(v),
     };
     let mut data = FontData::from_static(bytes);
     data.index = face.index;
     data
+}
+
+/// The `'static` view of a system face's shared bytes, kept per face: installing the fonts again
+/// (a new script shows, the language changes) takes the same slice instead of leaking one more
+/// reference each time.
+fn shared_font_bytes(bytes: &Arc<Vec<u8>>) -> &'static [u8] {
+    static KEPT: std::sync::Mutex<Vec<(usize, &'static [u8])>> = std::sync::Mutex::new(Vec::new());
+    let key = Arc::as_ptr(bytes) as usize;
+    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, kept)) = kept.iter().find(|(k, _)| *k == key) {
+        return kept;
+    }
+    let leaked: &'static [u8] = Box::leak(Box::new(bytes.clone())).as_slice();
+    kept.push((key, leaked));
+    leaked
 }
 
 pub fn semibold(size: f32) -> FontId {
@@ -609,5 +624,21 @@ mod tests {
                 assert!(f.has_glyphs(&font, thai), "UI font draws {thai:?}");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod font_bytes_tests {
+    use super::*;
+
+    #[test]
+    fn installing_a_face_again_reuses_its_bytes() {
+        let face = Arc::new(vec![1u8, 2, 3, 4]);
+        let first = shared_font_bytes(&face);
+        let second = shared_font_bytes(&face.clone());
+        assert_eq!(first.as_ptr(), second.as_ptr(), "the same slice, not another leaked reference");
+        assert_eq!(first, &[1, 2, 3, 4]);
+        let other = Arc::new(vec![9u8]);
+        assert_eq!(shared_font_bytes(&other), &[9]);
     }
 }
