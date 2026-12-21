@@ -22,6 +22,46 @@ use crate::{Branch, Carried, FormatError, RecoveryOrigin, Version, io_err, versi
 
 static STREAM_STAGING: AtomicU64 = AtomicU64::new(0);
 
+const STAGING_PREFIX: &str = ".lantern-fig-tmp-";
+
+/// How long a staging file may sit untouched before it counts as left behind by a save that died.
+const STALE_STAGING: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Remove the staging files in `dir` that a save killed half way left behind: named like ours, of
+/// another process, and not touched for a day. Returns how many it removed. A live save keeps
+/// writing to its file, so its modified time is recent and it is never taken.
+pub fn sweep_stale_staging(dir: &Path) -> usize {
+    sweep_staging_older_than(dir, STALE_STAGING)
+}
+
+fn sweep_staging_older_than(dir: &Path, age: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let own = format!("{STAGING_PREFIX}{}-", std::process::id());
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with(STAGING_PREFIX) || name.starts_with(&own) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+        let old = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|e| e >= age);
+        if meta.is_file() && old && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Sweep `dir` once per process, the first time a save stages a file there.
+fn sweep_once(dir: &Path) {
+    static DONE: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
+    let first = DONE.lock().map(|mut d| d.insert(dir.to_path_buf())).unwrap_or(false);
+    if first {
+        sweep_stale_staging(dir);
+    }
+}
+
 /// The image written under each key for `(doc, versions, branches, published)`: the first one
 /// in the order [`save_file_with_history`] writes them.
 pub fn collect_live_images(doc: &Document, versions: &[Version], branches: &[Branch]) -> BTreeMap<String, ImageData> {
@@ -109,6 +149,7 @@ fn is_same_dest(a: &Path, b: &Path) -> bool {
 /// using a short independent name so long destination filenames never exceed `NAME_MAX`.
 fn create_staging(path: &Path, private: bool) -> std::io::Result<(PathBuf, File)> {
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    sweep_once(dir);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -116,7 +157,7 @@ fn create_staging(path: &Path, private: bool) -> std::io::Result<(PathBuf, File)
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     }
     for _ in 0..8 {
-        let name = format!(".lantern-fig-tmp-{}-{}", std::process::id(), STREAM_STAGING.fetch_add(1, Ordering::Relaxed));
+        let name = format!("{STAGING_PREFIX}{}-{}", std::process::id(), STREAM_STAGING.fetch_add(1, Ordering::Relaxed));
         let mut tmp = dir.join(name);
         if private {
             // Recovery removes unfinished staging files at the next start.
@@ -288,4 +329,30 @@ fn save_file_inner<Held>(
     #[cfg(unix)]
     crate::sync_parent_directory(path);
     Ok(written_bytes)
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::*;
+
+    #[test]
+    fn only_old_staging_files_of_other_processes_are_swept() {
+        let dir = std::env::temp_dir().join(format!("lfig-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 60 * 60);
+        let dead = dir.join(format!("{STAGING_PREFIX}1-0"));
+        let mine = dir.join(format!("{STAGING_PREFIX}{}-0", std::process::id()));
+        let fresh = dir.join(format!("{STAGING_PREFIX}2-0"));
+        let other = dir.join("notes.txt");
+        for p in [&dead, &mine, &fresh, &other] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        for p in [&dead, &mine, &other] {
+            std::fs::File::options().write(true).open(p).unwrap().set_modified(old).unwrap();
+        }
+        assert_eq!(sweep_stale_staging(&dir), 1);
+        assert!(!dead.exists());
+        assert!(mine.exists() && fresh.exists() && other.exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

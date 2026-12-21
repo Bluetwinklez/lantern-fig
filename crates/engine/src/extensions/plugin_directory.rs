@@ -215,11 +215,27 @@ fn save(s: &Session, m: &mut Manifest, b: &Bundle) -> std::result::Result<Option
             }
             fs::write(partial.join(MANIFEST_FILE), serde_json::to_vec_pretty(&*m).map_err(std::io::Error::other)?)
         };
+        // The old copy is renamed aside, not deleted first: when the new one cannot take its place
+        // the old one goes back, so a failed reinstall never leaves the plugin without files.
+        let backup = folder.with_extension("old");
         let done = write().and_then(|()| {
-            if folder.exists() {
-                fs::remove_dir_all(&folder)?;
+            let _ = fs::remove_dir_all(&backup);
+            let had_old = folder.exists();
+            if had_old {
+                fs::rename(&folder, &backup)?;
             }
-            fs::rename(&partial, &folder)
+            match fs::rename(&partial, &folder) {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&backup);
+                    Ok(())
+                }
+                Err(e) => {
+                    if had_old {
+                        let _ = fs::rename(&backup, &folder);
+                    }
+                    Err(e)
+                }
+            }
         });
         if let Err(e) = done {
             let _ = fs::remove_dir_all(&partial);
