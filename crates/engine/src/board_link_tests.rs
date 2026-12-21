@@ -171,3 +171,15 @@ fn a_page_that_cant_be_reached_leaves_the_card_and_open_link_asks_the_window() {
     let sticky = id(&s.execute("board.sticky", &json!({"x": 0, "y": 0})).unwrap(), "id");
     assert!(s.execute("board.openLink", &json!({"id": sticky})).is_err());
 }
+
+#[test]
+fn open_link_refuses_an_address_that_is_not_a_web_or_mail_link() {
+    let (mut s, _) = online([]);
+    let c = card(&mut s, "https://example.com/ok");
+    for bad in ["file:////host/x", "file:///etc/passwd", "javascript:alert(1)"] {
+        s.doc_mut().unwrap().get_mut(c).unwrap().board = Some(lantern_fig_doc::BoardItem::Link { url: bad.into() });
+        s.ui_requests.clear();
+        assert!(s.execute("board.openLink", &json!({"id": c})).is_err(), "{bad}");
+        assert!(s.ui_requests.iter().all(|q| q.kind != "open.url"), "{bad}");
+    }
+}

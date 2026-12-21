@@ -253,6 +253,10 @@ pub(super) fn open_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "board.openLink";
     require(s, cmd)?;
     let (id, url) = card(cmd, s, p)?;
+    // A card from a file can hold any text: only a web or mail address goes to the opener.
+    if !crate::doc_urls::openable(&url) {
+        return Err(bad(cmd, format!("`{url}` is not a web or mail link")));
+    }
     s.request_ui("open.url", json!({"url": url}));
     Ok(json!({"id": id, "url": url}))
 }
