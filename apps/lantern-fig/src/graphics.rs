@@ -55,6 +55,7 @@
 //! presentation, the validation and the GPU.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -169,6 +170,22 @@ pub struct Plan {
     leaves_warp: bool,
     /// The window opened on WARP and the app starts again ([`Self::opened`]).
     on_warp: Cell<bool>,
+    /// A Windows start where `WGPU_BACKEND` chose nothing: the one whose outcome is remembered.
+    unchosen: bool,
+    /// This start follows a window on WARP.
+    after_warp: bool,
+    /// Where the outcome is kept ([`Self::remembering`]).
+    memory: Option<PathBuf>,
+    /// An earlier run ended on WARP even with OpenGL offered: starting again gains nothing.
+    remembered: bool,
+}
+
+/// What the memory file holds once starting again after WARP gained nothing.
+const REMEMBERED_WARP: &str = "warp";
+
+/// The file the outcome is kept in, beside the app's other state.
+pub fn memory_file(config_dir: &std::path::Path) -> PathBuf {
+    config_dir.join("graphics-outcome")
 }
 
 impl Plan {
@@ -190,6 +207,10 @@ impl Plan {
         if let Some(attempt) = plan.attempt() {
             apply(options, attempt);
         }
+        let plan = plan.remembering(crate::services::config_dir().map(|d| memory_file(&d)));
+        if plan.remembered_warp() {
+            log::info!("graphics: an earlier run ended on WARP even with OpenGL offered, so this start doesn't start again");
+        }
         plan
     }
 
@@ -206,7 +227,50 @@ impl Plan {
         {
             first.backends |= Backends::GL;
         }
-        Self { attempts, current, leaves_warp: unchosen && !after_warp && current == 0, on_warp: Cell::new(false) }
+        Self {
+            attempts,
+            current,
+            leaves_warp: unchosen && !after_warp && current == 0,
+            on_warp: Cell::new(false),
+            unchosen,
+            after_warp,
+            memory: None,
+            remembered: false,
+        }
+    }
+
+    /// Keep the outcome in `memory` (see [`memory_file`]): when an earlier run ended on WARP
+    /// even after starting again with OpenGL offered, this start doesn't start again, and the
+    /// window opens at once instead of twice. A run on a GPU forgets it.
+    pub fn remembering(mut self, memory: Option<PathBuf>) -> Self {
+        self.remembered = memory.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| t.trim() == REMEMBERED_WARP);
+        if self.remembered {
+            self.leaves_warp = false;
+        }
+        self.memory = memory;
+        self
+    }
+
+    /// Whether this start skips the restart on WARP because an earlier run showed it gains nothing.
+    pub fn remembered_warp(&self) -> bool {
+        self.remembered
+    }
+
+    /// Learn from the adapter the window opened on: WARP after starting again (or on a later
+    /// attempt) means the restart gains nothing; a real GPU clears what was learned.
+    fn remember(&self, adapter: &wgpu::AdapterInfo) {
+        let (Some(path), true) = (&self.memory, self.unchosen) else { return };
+        let on_cpu = adapter.device_type == wgpu::DeviceType::Cpu;
+        if on_cpu && (self.after_warp || self.current > 0) && !self.remembered {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Err(e) = std::fs::write(path, REMEMBERED_WARP) {
+                log::warn!("graphics: couldn't keep the outcome: {e}");
+            }
+        } else if !on_cpu && self.remembered {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// This start's attempt.
@@ -228,6 +292,9 @@ impl Plan {
         }
         let on_warp = self.leaves_warp && adapter.backend == wgpu::Backend::Dx12 && adapter.device_type == wgpu::DeviceType::Cpu;
         self.on_warp.set(on_warp);
+        if !on_warp {
+            self.remember(adapter);
+        }
         if on_warp { Err("Direct3D 12 drew on the processor (WARP): starting again with OpenGL offered") } else { Ok(()) }
     }
 

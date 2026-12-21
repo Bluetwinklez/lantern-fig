@@ -258,3 +258,33 @@ fn a_start_again_keeps_the_arguments_and_names_its_attempt() {
     assert_eq!(env(&command, ATTEMPT_ENV).as_deref(), Some("1"));
     assert!(env(&command, WARP_ENV).is_none(), "a fallback start offers only its attempt's backends");
 }
+
+#[test]
+fn warp_after_starting_again_is_remembered_and_the_next_start_skips_the_restart() {
+    let dir = std::env::temp_dir().join(format!("lantern-fig-graphics-memory-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = crate::graphics::memory_file(&dir);
+    // First run: WARP, so it starts again; nothing is learned yet.
+    let first = windows_start(None, false).remembering(Some(file.clone()));
+    assert!(!first.remembered_warp());
+    assert!(first.opened(&warp()).is_err());
+    assert!(!file.exists());
+    // The start after WARP ends on WARP anyway: that is remembered.
+    let again = windows_start(None, true).remembering(Some(file.clone()));
+    assert!(again.opened(&warp()).is_ok());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "warp");
+    // The next launch opens once, on WARP, with no restart.
+    let next = windows_start(None, false).remembering(Some(file.clone()));
+    assert!(next.remembered_warp());
+    assert!(next.opened(&warp()).is_ok(), "no restart is asked for");
+    assert_eq!(finish(&next, app_failed()), (false, vec![]));
+    // A run on a GPU forgets it: the choice is reconsidered.
+    assert!(next.opened(&AdapterInfo::new(DeviceType::DiscreteGpu, Backend::Dx12)).is_ok());
+    assert!(!file.exists());
+    assert!(windows_start(None, false).remembering(Some(file)).opened(&warp()).is_err());
+    // Other systems, and a backend chosen by the user, never write it.
+    let other = Plan::new(None, false, false, DEFAULTS, None, true).remembering(Some(crate::graphics::memory_file(&dir)));
+    assert!(other.opened(&warp()).is_ok());
+    assert!(!crate::graphics::memory_file(&dir).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
