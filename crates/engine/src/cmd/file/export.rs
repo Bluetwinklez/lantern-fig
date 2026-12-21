@@ -95,7 +95,7 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
         "fig" | "penpot" => Vec::new(),
         _ => export_ids(s, p)?,
     };
-    export_document(s.doc()?, &ids, p)
+    export_document(s.doc()?, &ids, p, None)
 }
 
 /// A `file.export` with everything it reads copied out of the session (the document is shared, not
@@ -105,6 +105,7 @@ pub struct PreparedExport {
     doc: Arc<Document>,
     ids: Vec<NodeId>,
     params: Value,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -116,16 +117,28 @@ impl PreparedExport {
             "fig" | "penpot" => Vec::new(),
             _ => export_ids(s, p)?,
         };
-        Ok(Self { doc: s.ds()?.doc.clone(), ids, params: p.clone() })
+        Ok(Self { doc: s.ds()?.doc.clone(), ids, params: p.clone(), cancel: Arc::default() })
+    }
+
+    /// Set it to drop the export once it is encoded, before anything is written:
+    /// [`run`](Self::run) then fails with [`EXPORT_CANCELLED`].
+    pub fn cancel_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.cancel.clone()
+    }
+
+    /// Stop on `flag` instead, which the caller already holds.
+    pub fn with_cancel(mut self, flag: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.cancel = flag;
+        self
     }
 
     /// Encode and deliver: what `file.export` answers.
     pub fn run(self) -> Result<Value> {
-        crate::guard::run("file.export", || export_document(&self.doc, &self.ids, &self.params))
+        crate::guard::run("file.export", || export_document(&self.doc, &self.ids, &self.params, Some(&self.cancel)))
     }
 }
 
-fn export_document(doc: &Document, ids: &[NodeId], p: &Value) -> Result<Value> {
+fn export_document(doc: &Document, ids: &[NodeId], p: &Value, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<Value> {
     let cmd = "file.export";
     match whole_file_format(p).as_str() {
         "fig" => return export_fig_document(doc, p),
@@ -144,6 +157,7 @@ fn export_document(doc: &Document, ids: &[NodeId], p: &Value) -> Result<Value> {
     };
     let format = setting.format;
     let (bytes, warnings) = export_file(doc, ids, &setting, scale)?;
+    cancelled(cancel)?;
     let mut out = match string(p, "path") {
         Some(path) => {
             write(&path, &bytes)?;
@@ -409,7 +423,7 @@ fn deliver<'a>(dir: Option<&str>, zip: bool, members: &mut Vec<(&'a str, Vec<u8>
 pub(super) fn export_layers(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.doc()?;
     let ids = export_targets("file.exportLayers", s, p)?;
-    export_layers_for(doc, s.page()?, ids, p, |_, _| {})
+    export_layers_for(doc, s.page()?, ids, p, |_, _| {}, None)
 }
 
 /// The immutable inputs for a batch export. Target validation matches the file command.
@@ -418,6 +432,7 @@ pub struct BatchExport {
     doc: Arc<Document>,
     page: NodeId,
     ids: Vec<NodeId>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -426,16 +441,39 @@ impl BatchExport {
         crate::cmd::refuse_unknown_params("file.exportLayers", p)?;
         let ds = s.ds()?;
         let ids = export_targets("file.exportLayers", s, p)?;
-        Ok(Self { doc: ds.doc.clone(), page: ds.page, ids })
+        Ok(Self { doc: ds.doc.clone(), page: ds.page, ids, cancel: Arc::default() })
+    }
+
+    /// Set it to stop the export before its next file: [`write`](Self::write) then fails with
+    /// [`EXPORT_CANCELLED`] and the files written so far stay.
+    pub fn cancel_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.cancel.clone()
+    }
+
+    /// Stop on `flag` instead, which the caller already holds.
+    pub fn with_cancel(mut self, flag: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.cancel = flag;
+        self
     }
 
     pub fn write(self, p: &Value, progress: impl FnMut(usize, usize)) -> Result<Value> {
-        export_layers_for(&self.doc, self.page, self.ids, p, progress)
+        export_layers_for(&self.doc, self.page, self.ids, p, progress, Some(&self.cancel))
+    }
+}
+
+/// What a cancelled export fails with.
+pub const EXPORT_CANCELLED: &str = "export cancelled";
+
+fn cancelled(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<()> {
+    match cancel {
+        Some(flag) if flag.load(std::sync::atomic::Ordering::Acquire) => Err(EngineError::Other(EXPORT_CANCELLED.into())),
+        _ => Ok(()),
     }
 }
 
 fn export_layers_for(
     doc: &Document, page: NodeId, mut ids: Vec<NodeId>, p: &Value, mut progress: impl FnMut(usize, usize),
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Value> {
     let cmd = "file.exportLayers";
     let assets = boolean(p, "assets").unwrap_or(false);
@@ -468,6 +506,7 @@ fn export_layers_for(
     progress(0, total);
     let mut files = Vec::with_capacity(total);
     for job in &jobs {
+        cancelled(cancel)?;
         let setting = ExportSetting {
             print: print.unwrap_or(job.setting.print),
             vd_compat: compat.unwrap_or(job.setting.vd_compat),
@@ -486,6 +525,7 @@ fn export_layers_for(
     }
     // Files a layout adds beside the images (an iOS image set's Contents.json).
     for (name, bytes) in &extra {
+        cancelled(cancel)?;
         let mut f = json!({"name": name, "bytes": bytes.len()});
         deliver(dir.as_deref(), zip, &mut members, name, bytes.clone(), &mut f)?;
         files.push(f);

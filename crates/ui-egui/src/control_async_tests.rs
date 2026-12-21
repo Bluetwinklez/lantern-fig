@@ -120,3 +120,41 @@ fn file_export_and_export_layers_from_the_control_channel_run_on_a_worker() {
     let (taken, _) = execute_on_worker(&mut app, "node.get", json!({}));
     assert!(!taken, "other commands are not handed over");
 }
+
+#[test]
+fn an_export_stops_when_cancelled_or_when_its_client_gave_up() {
+    use lantern_fig_engine::EngineError;
+    use lantern_fig_engine::cmd::file::{EXPORT_CANCELLED, PreparedExport};
+    use std::sync::atomic::Ordering;
+
+    let mut s = Session::new();
+    s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 40, "height": 20})).unwrap();
+    let job = PreparedExport::prepare(&s, &json!({"format": "png"})).unwrap();
+    job.cancel_flag().store(true, Ordering::Release);
+    match job.run() {
+        Err(EngineError::Other(why)) => assert_eq!(why, EXPORT_CANCELLED),
+        other => panic!("a cancelled export reports it: {other:?}"),
+    }
+
+    // The transport gave up on the request (its client timed out): nothing is rendered or written.
+    let dir = std::env::temp_dir().join(format!("lantern-fig-export-abandoned-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("late.png");
+    let mut app = FigApp::new(s, Box::new(NoServices));
+    let (reply, rx) = channel();
+    let state = crate::control::RequestGate::new();
+    state.abandon();
+    let r = ControlRequest {
+        roots: None,
+        id: json!(1),
+        method: "engine.execute".into(),
+        params: json!({"command": "file.export", "params": {"format": "png", "path": file.to_string_lossy()}}),
+        reply,
+        state,
+    };
+    assert!(crate::control_async::try_dispatch(&mut app, &egui::Context::default(), r).is_none());
+    let answer = rx.recv().unwrap().result;
+    assert_eq!(answer, Err(EXPORT_CANCELLED.to_string()));
+    assert!(!file.exists(), "nothing was written");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -33,7 +33,7 @@ pub use export::{
     exportable_layers, fig_bytes, frames_pdf, jobs_for, penpot_bytes, safe_file_name,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use export::{BatchExport, PreparedExport};
+pub use export::{BatchExport, EXPORT_CANCELLED, PreparedExport};
 use export::{export, export_frames_pdf, export_layers, pdf_bytes};
 use export_html::export_prototype_html;
 use load::font_report;

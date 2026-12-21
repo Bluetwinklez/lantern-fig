@@ -2408,6 +2408,7 @@ name = "English"
 "With the key of a server you run, see every file on it, those published with the key included. Stop sharing keeps a file on the server; Remove from server deletes it for everyone." = "With the key of a server you run, see every file on it, those published with the key included. Stop sharing keeps a file on the server; Remove from server deletes it for everyone."
 "{n} changes not saved to the server yet" = { one = "{n} change not saved to the server yet", other = "{n} changes not saved to the server yet" }
 "An export is already running." = "An export is already running."
+"Export cancelled" = "Export cancelled"
 "Saving…" = "Saving…"
 "The destination document changed. Nothing was imported." = "The destination document changed. Nothing was imported."
 "Browse contacts the server you enter. Plugins download only when you confirm an install or update." = "Browse contacts the server you enter. Plugins download only when you confirm an install or update."

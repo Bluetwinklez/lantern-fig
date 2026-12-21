@@ -538,6 +538,8 @@ pub(crate) struct ExportFlight {
     layout: bool,
     /// A single `file.export` (not a batch): its result is toasted as one file.
     single: bool,
+    /// Set by the progress card's Cancel: the worker stops before its next file.
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Start one `file.export` of `params` on a worker; [`export_progress`] answers it.
@@ -554,10 +556,11 @@ fn start_single_export(app: &mut FigApp, ctx: &egui::Context, params: Value) {
         Err(error) => return app.failed("file.export", &error),
     };
     let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
+    let cancel = job.cancel_flag();
     match crate::control_async::spawn_file_job("lantern-fig-export", ctx, roots, move || job.run()) {
         Ok(reply) => {
             let progress = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
-            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout: false, single: true });
+            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout: false, single: true, cancel });
             ctx.request_repaint();
         }
         Err(error) => app.show_error(error.to_string()),
@@ -576,6 +579,7 @@ fn start_export(app: &mut FigApp, ctx: &egui::Context, params: Value, layout: bo
         Err(error) => return app.failed("file.exportLayers", &error),
     };
     let progress = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
+    let cancel = batch.cancel_flag();
     let worker_progress = progress.clone();
     let repaint = ctx.clone();
     let viewport = ctx.viewport_id();
@@ -590,7 +594,7 @@ fn start_export(app: &mut FigApp, ctx: &egui::Context, params: Value, layout: bo
     });
     match reply {
         Ok(reply) => {
-            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout, single: false });
+            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout, single: false, cancel });
             ctx.request_repaint();
         }
         Err(error) => app.show_error(error.to_string()),
@@ -608,15 +612,24 @@ pub(crate) fn export_progress(app: &mut FigApp, ctx: &egui::Context) {
                 exported_toast(app, &result, flight.layout);
             }
         }
+        Ok(Err(lantern_fig_engine::EngineError::Other(why))) if why == lantern_fig_engine::cmd::file::EXPORT_CANCELLED => {
+            app.toast(tr("Export cancelled"));
+        }
         Ok(Err(error)) => app.failed(if flight.single { "file.export" } else { "file.exportLayers" }, &error),
         Err(TryRecvError::Disconnected) => app.show_error("Export worker stopped".into()),
         Err(TryRecvError::Empty) => {
             let (done, total) = *flight.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             app.ui.export_flight = Some(flight);
-            crate::dialogs::window("", ctx).id(Id::unique("export_progress")).title_bar(false).movable(false).interactable(false).show(ctx, |ui| {
+            let cancel = app.ui.export_flight.as_ref().map(|f| f.cancel.clone());
+            crate::dialogs::window("", ctx).id(Id::unique("export_progress")).title_bar(false).movable(false).show(ctx, |ui| {
                 ui.label(tr("Export"));
                 if total > 0 {
                     ui.add(egui::ProgressBar::new(done as f32 / total as f32).text(format!("{done} / {total}")));
+                }
+                if let Some(cancel) = cancel
+                    && ui.button(tr("Cancel")).clicked()
+                {
+                    cancel.store(true, std::sync::atomic::Ordering::Release);
                 }
             });
         }

@@ -279,10 +279,12 @@ enum ExportWork {
 
 fn dispatch_export(app: &mut FigApp, ctx: &Context, r: ControlRequest, command: &'static str) {
     let params = r.params.get("params").cloned().unwrap_or_else(|| json!({}));
+    // The transport abandons the request when its client times out: the export stops then.
+    let abandoned = r.state.abandoned_flag();
     let work = in_document(app, &r.params, |s| {
         match command {
-            "file.export" => PreparedExport::prepare(s, &params).map(ExportWork::One),
-            _ => BatchExport::prepare(s, &params).map(ExportWork::Layers),
+            "file.export" => PreparedExport::prepare(s, &params).map(|job| ExportWork::One(job.with_cancel(abandoned))),
+            _ => BatchExport::prepare(s, &params).map(|job| ExportWork::Layers(job.with_cancel(abandoned))),
         }
         .map_err(|e| e.to_string())
     });

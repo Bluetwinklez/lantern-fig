@@ -78,7 +78,11 @@ fn after_timeout(rx: &std::sync::mpsc::Receiver<ControlReply>, gate: &RequestGat
     match gate.cancel_if_open() {
         RequestState::Replied => rx.try_recv().map_err(|_| WaitFailure::Disconnected),
         // It may have finished just now: its reply is the truth then.
-        RequestState::Running => rx.try_recv().map_err(|_| WaitFailure::StillRunning),
+        RequestState::Running => rx.try_recv().map_err(|_| {
+            // Nobody will read its reply: an export on a worker stops instead of rendering on.
+            gate.abandon();
+            WaitFailure::StillRunning
+        }),
         RequestState::Open | RequestState::Cancelled => Err(WaitFailure::Timeout),
     }
 }

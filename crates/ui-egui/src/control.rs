@@ -73,6 +73,9 @@ pub enum RequestState {
 #[derive(Clone, Default)]
 pub struct RequestGate {
     state: Arc<Mutex<RequestState>>,
+    /// Set when the transport stopped waiting for a request that was already running: work that
+    /// can stop early (an export) watches it.
+    abandoned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RequestGate {
@@ -84,6 +87,16 @@ impl RequestGate {
     /// Return a copy of the gate's current request state.
     pub fn state(&self) -> RequestState {
         *self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The flag [`abandon`](Self::abandon) sets, for a worker to watch.
+    pub fn abandoned_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.abandoned.clone()
+    }
+
+    /// The transport gave up waiting for the running request: its reply is lost.
+    pub fn abandon(&self) {
+        self.abandoned.store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Whether the gate is `Cancelled`.
