@@ -564,6 +564,10 @@ fn main() -> eframe::Result {
         }) {
             Ok(running) => {
                 eprintln!("Lantern Fig control server listening on 127.0.0.1:{}", running.port());
+                if !own_roots {
+                    log::warn!("control server: no automation folders were given, so it can reach every file this user can");
+                    eprintln!("Lantern Fig control server is unconfined: pass --automation-read-root and --automation-write-root to limit the files it reaches");
+                }
                 control = Some(running);
             }
             Err(e) => {
