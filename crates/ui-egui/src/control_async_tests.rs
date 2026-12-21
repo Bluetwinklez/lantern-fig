@@ -85,3 +85,38 @@ fn save_chosen_again_by_a_confined_request_keeps_its_roots() {
     assert!(app.session.ds().unwrap().is_dirty(), "the confined Save didn't write outside its roots");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `engine.execute {command, params}`, as the control channel runs it: whether a worker took it
+/// (the request is not handed back) and what it answered.
+fn execute_on_worker(app: &mut FigApp, command: &str, params: Value) -> (bool, Result<Value, String>) {
+    let (reply, rx) = channel();
+    let r = ControlRequest {
+        roots: None,
+        id: json!(1),
+        method: "engine.execute".into(),
+        params: json!({"command": command, "params": params}),
+        reply,
+        state: Default::default(),
+    };
+    let taken = crate::control_async::try_dispatch(app, &egui::Context::default(), r).is_none();
+    let answer = if taken { rx.recv().unwrap().result } else { Err("not taken".into()) };
+    (taken, answer)
+}
+
+#[test]
+fn file_export_and_export_layers_from_the_control_channel_run_on_a_worker() {
+    let mut s = Session::new();
+    s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 40, "height": 20})).unwrap();
+    let mut app = FigApp::new(s, Box::new(NoServices));
+    let params = json!({"format": "png"});
+    let (taken, answer) = execute_on_worker(&mut app, "file.export", params.clone());
+    assert!(taken, "file.export was handed to a worker");
+    assert_eq!(answer.unwrap(), app.session.execute("file.export", &params).unwrap(), "the same answer as running it in place");
+    let (taken, answer) = execute_on_worker(&mut app, "file.export", json!({"format": "png", "bogus": 1}));
+    assert!(taken && answer.is_err(), "a refused request is still answered, by the checks the command makes");
+    let (taken, answer) = execute_on_worker(&mut app, "file.exportLayers", json!({}));
+    assert!(taken, "file.exportLayers was handed to a worker");
+    assert!(answer.is_err(), "no layer has export settings: {answer:?}");
+    let (taken, _) = execute_on_worker(&mut app, "node.get", json!({}));
+    assert!(!taken, "other commands are not handed over");
+}

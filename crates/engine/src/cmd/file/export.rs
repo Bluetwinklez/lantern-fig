@@ -81,19 +81,57 @@ pub fn copy_png(doc: &Document, ids: &[NodeId]) -> Option<lantern_fig_render::Pi
     lantern_fig_render::render_area(doc, &crate::cmd::edit::z_sorted(doc, ids), area, 2.0)
 }
 
-pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
-    let cmd = "file.export";
-    let whole_file = match string(p, "format") {
+/// Which whole-file format `file.export` with `p` writes (`fig`, `penpot`), or the lower-cased
+/// format or extension asked for.
+fn whole_file_format(p: &Value) -> String {
+    match string(p, "format") {
         Some(f) => f.to_ascii_lowercase(),
         None => string(p, "path").map(|pp| ext(&pp)).unwrap_or_default(),
+    }
+}
+
+pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
+    let ids = match whole_file_format(p).as_str() {
+        "fig" | "penpot" => Vec::new(),
+        _ => export_ids(s, p)?,
     };
-    match whole_file.as_str() {
-        "fig" => return export_fig(s, p),
-        "penpot" => return export_penpot(s, p),
+    export_document(s.doc()?, &ids, p)
+}
+
+/// A `file.export` with everything it reads copied out of the session (the document is shared, not
+/// copied), so the encoding and the file write can run on a worker while the window stays live.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct PreparedExport {
+    doc: Arc<Document>,
+    ids: Vec<NodeId>,
+    params: Value,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PreparedExport {
+    /// Check `p` as `file.export` does and take what the export needs from `s`.
+    pub fn prepare(s: &Session, p: &Value) -> Result<Self> {
+        crate::cmd::refuse_unknown_params("file.export", p)?;
+        let ids = match whole_file_format(p).as_str() {
+            "fig" | "penpot" => Vec::new(),
+            _ => export_ids(s, p)?,
+        };
+        Ok(Self { doc: s.ds()?.doc.clone(), ids, params: p.clone() })
+    }
+
+    /// Encode and deliver: what `file.export` answers.
+    pub fn run(self) -> Result<Value> {
+        crate::guard::run("file.export", || export_document(&self.doc, &self.ids, &self.params))
+    }
+}
+
+fn export_document(doc: &Document, ids: &[NodeId], p: &Value) -> Result<Value> {
+    let cmd = "file.export";
+    match whole_file_format(p).as_str() {
+        "fig" => return export_fig_document(doc, p),
+        "penpot" => return export_penpot_document(doc, p),
         _ => {}
     }
-    let doc = s.doc()?;
-    let ids = export_ids(s, p)?;
     let mut setting = export_setting(cmd, ExportSetting::default(), p)?;
     if string(p, "format").is_none()
         && let Some(f) = string(p, "path").and_then(|pp| ExportFormat::from_ext(&ext(&pp)))
@@ -101,11 +139,11 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
         setting.format = f;
     }
     let scale = match size_param(cmd, p)? {
-        Some(_) => export_scale(doc, &ids, &setting),
+        Some(_) => export_scale(doc, ids, &setting),
         None => num_or(p, "scale", 1.0).clamp(0.01, ExportSize::MAX_SCALE),
     };
     let format = setting.format;
-    let (bytes, warnings) = export_file(doc, &ids, &setting, scale)?;
+    let (bytes, warnings) = export_file(doc, ids, &setting, scale)?;
     let mut out = match string(p, "path") {
         Some(path) => {
             write(&path, &bytes)?;
@@ -122,8 +160,7 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The whole document as a `.fig` file (experimental: only round trips through our own importer
 /// are verified), with the warnings about what was left out.
-pub(super) fn export_fig(s: &mut Session, p: &Value) -> Result<Value> {
-    let doc = s.doc()?;
+fn export_fig_document(doc: &Document, p: &Value) -> Result<Value> {
     let (bytes, warnings) = fig_bytes(doc)?;
     match string(p, "path") {
         Some(path) => {
@@ -134,8 +171,8 @@ pub(super) fn export_fig(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
-fn export_penpot(s: &mut Session, p: &Value) -> Result<Value> {
-    let (bytes, warnings) = penpot_bytes(s.doc()?)?;
+fn export_penpot_document(doc: &Document, p: &Value) -> Result<Value> {
+    let (bytes, warnings) = penpot_bytes(doc)?;
     match string(p, "path") {
         Some(path) => {
             write(&path, &bytes)?;

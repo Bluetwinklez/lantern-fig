@@ -14,7 +14,7 @@ use base64::Engine as _;
 use egui::Context;
 use lantern_fig_doc::{ExportFormat, ExportSize, NodeId};
 use lantern_fig_engine::EngineError;
-use lantern_fig_engine::cmd::file::{CompletedNativeSave, PreparedNativeSave, export_bytes, export_ids};
+use lantern_fig_engine::cmd::file::{BatchExport, CompletedNativeSave, PreparedExport, PreparedNativeSave, export_bytes, export_ids};
 use lantern_fig_engine::file_access::Roots;
 use serde_json::{Value, json};
 
@@ -251,7 +251,66 @@ pub(crate) fn try_dispatch(app: &mut FigApp, ctx: &Context, r: ControlRequest) -
     if is_save(&r) {
         return dispatch_save(app, ctx, r);
     }
+    if let Some(command) = export_command(&r) {
+        dispatch_export(app, ctx, r, command);
+        return None;
+    }
     Some(r)
+}
+
+/// The slow export command a control request runs (`engine.execute` of `file.export` or
+/// `file.exportLayers`), which run on a worker like a render.
+fn export_command(r: &ControlRequest) -> Option<&'static str> {
+    if r.method != "engine.execute" {
+        return None;
+    }
+    match r.params.get("command").and_then(Value::as_str) {
+        Some("file.export") => Some("file.export"),
+        Some("file.exportLayers") => Some("file.exportLayers"),
+        _ => None,
+    }
+}
+
+/// What an export worker runs, with its inputs already taken from the session.
+enum ExportWork {
+    One(PreparedExport),
+    Layers(BatchExport),
+}
+
+fn dispatch_export(app: &mut FigApp, ctx: &Context, r: ControlRequest, command: &'static str) {
+    let params = r.params.get("params").cloned().unwrap_or_else(|| json!({}));
+    let work = in_document(app, &r.params, |s| {
+        match command {
+            "file.export" => PreparedExport::prepare(s, &params).map(ExportWork::One),
+            _ => BatchExport::prepare(s, &params).map(ExportWork::Layers),
+        }
+        .map_err(|e| e.to_string())
+    });
+    let work = match work {
+        Ok(work) => work,
+        Err(err) => {
+            let _ = r.reply.send(ControlReply { id: r.id, result: Err(err) });
+            return;
+        }
+    };
+    let roots = r.roots.or_else(|| app.automation_roots.clone());
+    let id = r.id;
+    let reply = r.reply;
+    let id_bg = id.clone();
+    let reply_bg = reply.clone();
+    let repaint = ctx.clone();
+    let spawned = std::thread::Builder::new().name("lantern-fig-mcp-export".into()).stack_size(lantern_fig_render::RENDER_STACK).spawn(move || {
+        let result = lantern_fig_engine::file_access::confined(roots.as_ref(), || match work {
+            ExportWork::One(one) => one.run(),
+            ExportWork::Layers(batch) => lantern_fig_engine::guard::run("file.exportLayers", || batch.write(&params, |_, _| {})),
+        })
+        .map_err(|e| e.to_string());
+        let _ = reply_bg.send(ControlReply { id: id_bg, result });
+        repaint.request_repaint();
+    });
+    if let Err(err) = spawned {
+        let _ = reply.send(ControlReply { id, result: Err(format!("couldn't start export worker: {err}")) });
+    }
 }
 
 fn dispatch_render(app: &mut FigApp, ctx: &Context, r: ControlRequest) {

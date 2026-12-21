@@ -536,6 +536,32 @@ pub(crate) struct ExportFlight {
     uid: u64,
     revision: u64,
     layout: bool,
+    /// A single `file.export` (not a batch): its result is toasted as one file.
+    single: bool,
+}
+
+/// Start one `file.export` of `params` on a worker; [`export_progress`] answers it.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_single_export(app: &mut FigApp, ctx: &egui::Context, params: Value) {
+    if app.ui.export_flight.is_some() {
+        app.toast(tr("An export is already running."));
+        return;
+    }
+    let Ok(ds) = app.session.ds() else { return };
+    let (uid, revision) = (ds.uid, ds.revision);
+    let job = match lantern_fig_engine::cmd::file::PreparedExport::prepare(&app.session, &params) {
+        Ok(job) => job,
+        Err(error) => return app.failed("file.export", &error),
+    };
+    let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
+    match crate::control_async::spawn_file_job("lantern-fig-export", ctx, roots, move || job.run()) {
+        Ok(reply) => {
+            let progress = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
+            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout: false, single: true });
+            ctx.request_repaint();
+        }
+        Err(error) => app.show_error(error.to_string()),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -564,7 +590,7 @@ fn start_export(app: &mut FigApp, ctx: &egui::Context, params: Value, layout: bo
     });
     match reply {
         Ok(reply) => {
-            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout });
+            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout, single: false });
             ctx.request_repaint();
         }
         Err(error) => app.show_error(error.to_string()),
@@ -576,12 +602,13 @@ pub(crate) fn export_progress(app: &mut FigApp, ctx: &egui::Context) {
     use std::sync::mpsc::TryRecvError;
     let Some(flight) = app.ui.export_flight.take() else { return };
     match flight.reply.try_recv() {
+        Ok(Ok(result)) if flight.single => single_exported(app, &result),
         Ok(Ok(result)) => {
             if app.session.docs.iter().any(|d| d.uid == flight.uid && d.revision == flight.revision) {
                 exported_toast(app, &result, flight.layout);
             }
         }
-        Ok(Err(error)) => app.failed("file.exportLayers", &error),
+        Ok(Err(error)) => app.failed(if flight.single { "file.export" } else { "file.exportLayers" }, &error),
         Err(TryRecvError::Disconnected) => app.show_error("Export worker stopped".into()),
         Err(TryRecvError::Empty) => {
             let (done, total) = *flight.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -626,14 +653,32 @@ pub(crate) fn save_one(app: &mut FigApp, ids: &[NodeId], setting: &ExportSetting
     }
     app.pick_save(tr("Export"), file, &[ext], move |app, p| {
         params["path"] = json!(p.to_string_lossy());
-        if let Some(r) = app.run("file.export", params) {
-            let name = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-            // Android Vector Drawables say what they changed or left out.
-            app.toast(match r["warnings"].as_array().map_or(0, Vec::len) {
-                0 => trf("Exported {name}", &[("name", &name)]),
-                n => trn("Exported {name}; {n} kinds of content were changed or left out", n, &[("name", &name)]),
-            });
-        }
+        export_one(app, params);
+    });
+}
+
+/// Run `file.export` with `params` (a `path` among them) and say what was written. Where the
+/// window runs, the encoding and the write happen on a worker, so a large export doesn't freeze it.
+pub(crate) fn export_one(app: &mut FigApp, params: Value) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(ctx) = app.ui_context.clone() {
+        return start_single_export(app, &ctx, params);
+    }
+    if let Some(r) = app.run("file.export", params) {
+        single_exported(app, &r);
+    }
+}
+
+/// The toast for a finished `file.export` that wrote a file.
+fn single_exported(app: &mut FigApp, r: &Value) {
+    if r["format"] == "fig" {
+        return crate::dialogs::fig_exported(app, r);
+    }
+    let name = r["path"].as_str().and_then(|p| std::path::Path::new(p).file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    // Android Vector Drawables say what they changed or left out.
+    app.toast(match r["warnings"].as_array().map_or(0, Vec::len) {
+        0 => trf("Exported {name}", &[("name", &name)]),
+        n => trn("Exported {name}; {n} kinds of content were changed or left out", n, &[("name", &name)]),
     });
 }
 

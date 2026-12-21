@@ -51,9 +51,7 @@ fn save_fig(app: &mut FigApp, name: &str) {
         return;
     }
     app.pick_save(tr("Export"), &filename, &["fig"], |app, p| {
-        if let Some(r) = app.run("file.export", json!({"format": "fig", "path": p.to_string_lossy()})) {
-            fig_exported(app, &r);
-        }
+        crate::export_panel::export_one(app, json!({"format": "fig", "path": p.to_string_lossy()}));
     });
 }
 
