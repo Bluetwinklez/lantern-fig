@@ -21,6 +21,32 @@ pub struct History {
     /// Inside a group, the undo depth just after the step the group pushed: the group's later
     /// edits add to that step instead of keeping a snapshot each (#1099).
     pub(crate) group_step: Option<usize>,
+    /// How many layers each undo step touched, by the address of the snapshot it holds (see
+    /// [`UNDO_TOUCHED_BUDGET`]).
+    touched: std::collections::HashMap<usize, usize>,
+}
+
+/// The most layers all the undo steps together may have touched: a bulk edit of a huge file
+/// keeps a copy of every layer it changed in its step, so a count of steps alone doesn't bound
+/// the memory. Past it the oldest steps go first (the newest step always stays).
+pub const UNDO_TOUCHED_BUDGET: usize = 2_000_000;
+
+impl History {
+    /// Drop the oldest undo steps while the layers they touched add up to more than `budget`; the
+    /// newest step stays. `touched` of the step just pushed is `now`.
+    fn trim_to(&mut self, budget: usize) {
+        let key = |e: &HistoryEntry| Arc::as_ptr(&e.doc) as usize;
+        let mut total: usize = self.undo.iter().map(|e| self.touched.get(&key(e)).copied().unwrap_or(1)).sum();
+        let mut drop = 0;
+        while total > budget && drop + 1 < self.undo.len() {
+            total -= self.touched.get(&key(&self.undo[drop])).copied().unwrap_or(1);
+            drop += 1;
+        }
+        self.undo.drain(..drop);
+        // Remember only the steps still held (a step taken back moves to the redo list).
+        let held: std::collections::HashSet<usize> = self.undo.iter().chain(&self.redo).map(key).collect();
+        self.touched.retain(|k, _| held.contains(k));
+    }
 }
 
 /// An in-progress gesture: the document before it started, so previews re-apply from scratch.
@@ -392,11 +418,14 @@ impl DocState {
 
     /// Push a snapshot undo step: the document was `before` (shown with `selection` on `page`).
     pub(crate) fn push_undo(&mut self, label: &str, before: Arc<Document>, selection: Vec<NodeId>, page: NodeId) {
+        let touched = self.doc.changed_ids(&before, UNDO_TOUCHED_BUDGET + 1).map_or(UNDO_TOUCHED_BUDGET + 1, |ids| ids.len()).max(1);
+        self.history.touched.insert(Arc::as_ptr(&before) as usize, touched);
         self.history.undo.push(HistoryEntry { label: label.to_string(), doc: before, selection, page });
         if self.history.undo.len() > self.history.limit.max(1) {
             self.history.undo.remove(0);
         }
         self.history.redo.clear();
+        self.history.trim_to(UNDO_TOUCHED_BUDGET);
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -533,5 +562,32 @@ impl DocState {
         if self.last_duplicate.as_ref().is_some_and(|d| !d.is_selection(&self.selection)) {
             self.last_duplicate = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod undo_budget_tests {
+    use super::*;
+
+    #[test]
+    fn the_oldest_undo_steps_go_first_past_the_touched_layer_budget() {
+        let doc = Arc::new(Document::new("x"));
+        let page = doc.first_page().unwrap();
+        let mut h = History { limit: 1000, ..Default::default() };
+        let mut snapshots = Vec::new();
+        for i in 0..5 {
+            let before = Arc::new(Document::new(&format!("step {i}")));
+            h.touched.insert(Arc::as_ptr(&before) as usize, 40);
+            h.undo.push(HistoryEntry { label: format!("step {i}"), doc: before.clone(), selection: vec![], page });
+            snapshots.push(before);
+        }
+        h.trim_to(100);
+        let labels: Vec<&str> = h.undo.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(labels, ["step 3", "step 4"], "two steps of 40 fit in 100, the oldest went first");
+        assert_eq!(h.touched.len(), 2, "what was dropped is forgotten");
+        // One step over the budget on its own stays: it is the newest.
+        h.trim_to(10);
+        assert_eq!(h.undo.len(), 1);
+        assert_eq!(h.undo[0].label, "step 4");
     }
 }
