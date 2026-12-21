@@ -94,7 +94,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            fuel: 1_000_000_000,
+            fuel: 250_000_000,
             call_fuel: 10_000,
             memory_bytes: 64 * 1024 * 1024,
             module_bytes: 16 * 1024 * 1024,

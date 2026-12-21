@@ -71,7 +71,7 @@ impl Default for NetLimits {
             max_connections: 64,
             max_client_message: lantern_fig_collab::Limits::default().max_message_bytes,
             max_hello: 64 << 10,
-            max_server_message: 1 << 30,
+            max_server_message: 256 << 20,
             rate: 100.0,
             burst: 400.0,
             hello_timeout: Duration::from_secs(10),
@@ -154,6 +154,11 @@ fn mask128(prefix: u8) -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_message_is_capped_below_a_gibibyte() {
+        assert!(NetLimits::default().max_server_message <= 256 << 20, "a hostile host cannot make a client reserve a gibibyte");
+    }
 
     #[test]
     fn request_reply_wait_is_longer_than_idle() {

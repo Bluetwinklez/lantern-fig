@@ -479,3 +479,8 @@ fn api_version_string_rejects_signs() {
         assert!(manifest(json!({"api": bad})).is_err(), "accepted {bad:?}");
     }
 }
+
+#[test]
+fn a_plugin_run_has_a_bounded_instruction_budget() {
+    assert!(crate::sandbox::Limits::default().fuel <= 250_000_000);
+}

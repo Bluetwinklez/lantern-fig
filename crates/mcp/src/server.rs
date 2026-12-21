@@ -27,6 +27,8 @@ pub const RESOURCE_NOT_FOUND: i64 = -32002;
 
 /// The longest line we accept (32 MiB); longer lines are rejected without parsing.
 const MAX_LINE: usize = 32 * 1024 * 1024;
+/// The most messages of one batch that are run.
+const MAX_BATCH: usize = 1000;
 
 /// The `instructions` string sent on initialize.
 pub const INSTRUCTIONS: &str = "Lantern Fig is an interface design tool: pages hold frames, \
@@ -174,10 +176,23 @@ impl Server {
             if line.len() > MAX_LINE {
                 writeln!(output, "{}", error(Value::Null, INVALID_REQUEST, "message too large"))?;
                 output.flush()?;
-                break;
+                // The rest of that line is thrown away, so the next message is read from its start.
+                let mut rest = Vec::new();
+                loop {
+                    rest.clear();
+                    let n = (&mut input).take(MAX_LINE as u64).read_until(b'\n', &mut rest)?;
+                    if n == 0 || rest.last() == Some(&b'\n') {
+                        break;
+                    }
+                }
+                continue;
             }
-            let text = String::from_utf8_lossy(&line);
-            if let Some(reply) = self.handle_line(&text) {
+            let Ok(text) = std::str::from_utf8(&line) else {
+                writeln!(output, "{}", error(Value::Null, PARSE_ERROR, "parse error: the message is not valid UTF-8"))?;
+                output.flush()?;
+                continue;
+            };
+            if let Some(reply) = self.handle_line(text) {
                 output.write_all(reply.as_bytes())?;
                 output.write_all(b"\n")?;
                 output.flush()?;
@@ -201,7 +216,19 @@ impl Server {
                 if batch.is_empty() {
                     Some(error(Value::Null, INVALID_REQUEST, "empty batch"))
                 } else {
-                    let replies: Vec<Value> = batch.into_iter().take(1000).filter_map(|m| self.handle(m)).collect();
+                    // Past the limit a request is answered with an error, not dropped (its client
+                    // would wait for ever); a notification has no one to answer.
+                    let replies: Vec<Value> = batch
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(i, m)| {
+                            if i < MAX_BATCH {
+                                return self.handle(m);
+                            }
+                            let id = m.get("id").filter(|id| !id.is_null())?.clone();
+                            Some(error(id, INVALID_REQUEST, format!("a batch holds at most {MAX_BATCH} messages")))
+                        })
+                        .collect();
                     (!replies.is_empty()).then_some(Value::Array(replies))
                 }
             }

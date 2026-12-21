@@ -27,6 +27,37 @@ use crate::session::ChatEvent;
 const MAX_BODY: usize = 16 * 1024 * 1024;
 /// The largest header block accepted.
 const MAX_HEADERS: usize = 64 * 1024;
+/// Connections served at once: the agent child opens a few, so past this a new one is dropped
+/// instead of getting a thread of its own.
+const MAX_CONNECTIONS: usize = 32;
+/// How long a connection may take to send a request head with a valid token before it is dropped.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an authorized request may take to send its body, and a call to run between requests.
+const BODY_TIMEOUT: Duration = Duration::from_secs(900);
+/// The most messages one batch may hold.
+const MAX_BATCH: usize = 256;
+
+/// Connections being served right now.
+static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts one served connection while it lives.
+struct Slot;
+
+impl Slot {
+    fn take() -> Option<Self> {
+        if OPEN.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+            OPEN.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self)
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Where a tool call reports to the panel, and how much it may do without asking.
 #[derive(Clone)]
@@ -82,9 +113,13 @@ pub fn start(remote: Remote, gate: Gate) -> std::io::Result<Endpoint> {
                 break;
             }
             let Ok(stream) = stream else { continue };
+            let Some(slot) = Slot::take() else { continue };
             let jobs = jobs.clone();
             let token = accept_token.clone();
-            let _ = std::thread::Builder::new().name("lantern-fig-agent-mcp-conn".into()).spawn(move || connection(stream, &token, &jobs));
+            let _ = std::thread::Builder::new().name("lantern-fig-agent-mcp-conn".into()).spawn(move || {
+                let _slot = slot;
+                connection(stream, &token, &jobs);
+            });
         }
     })?;
     Ok(Endpoint { url: format!("http://127.0.0.1:{port}/mcp"), token, stop, port })
@@ -191,11 +226,15 @@ fn handle_gated(server: &mut lantern_fig_mcp::Server, own: &mut Remote, gate: &G
 
 /// Serve one keep-alive connection until it closes or sends something unreadable.
 fn connection(stream: TcpStream, token: &str, jobs: &Sender<Job>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(900)));
     let Ok(mut out) = stream.try_clone() else { return };
+    let timeouts = stream.try_clone().ok();
     let mut reader = BufReader::new(stream);
     loop {
-        let request = match read_request(&mut reader) {
+        // Until a request proves it has the token, a silent peer is dropped quickly.
+        let _ = timeouts.as_ref().map(|s| s.set_read_timeout(Some(HEAD_TIMEOUT)));
+        let request = match read_request(&mut reader, token, &|| {
+            let _ = timeouts.as_ref().map(|s| s.set_read_timeout(Some(BODY_TIMEOUT)));
+        }) {
             Ok(Some(r)) => r,
             Ok(None) => return,
             Err(status) => {
@@ -252,8 +291,7 @@ pub fn respond(req: &Request, token: &str, forward: &mut dyn FnMut(Value) -> Opt
     if !matches!(host_name, "127.0.0.1" | "localhost" | "[::1]") {
         return Response::status(403);
     }
-    let authorized = req.header("authorization").and_then(|v| v.strip_prefix("Bearer ")).is_some_and(|t| same(t.trim(), token));
-    if !authorized {
+    if !authorized(req, token) {
         return Response::status(401);
     }
     if req.path.split('?').next() != Some("/mcp") {
@@ -269,6 +307,10 @@ pub fn respond(req: &Request, token: &str, forward: &mut dyn FnMut(Value) -> Opt
         return Response { status: 400, body: body.to_string().into_bytes() };
     };
     let answer = match msg {
+        Value::Array(batch) if batch.len() > MAX_BATCH => {
+            let body = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": format!("a batch holds at most {MAX_BATCH} messages")}});
+            return Response { status: 400, body: body.to_string().into_bytes() };
+        }
         Value::Array(batch) => {
             let answers: Vec<Value> = batch.into_iter().filter_map(&mut *forward).collect();
             if answers.is_empty() { None } else { Some(Value::Array(answers)) }
@@ -282,6 +324,11 @@ pub fn respond(req: &Request, token: &str, forward: &mut dyn FnMut(Value) -> Opt
     }
 }
 
+/// Whether the request carries the bearer token.
+fn authorized(req: &Request, token: &str) -> bool {
+    req.header("authorization").and_then(|v| v.strip_prefix("Bearer ")).is_some_and(|t| same(t.trim(), token))
+}
+
 /// Compare without stopping at the first different byte.
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -289,7 +336,7 @@ fn same(a: &str, b: &str) -> bool {
 
 /// Read one request; `Ok(None)` when the peer closed the connection between requests, `Err` with
 /// the status to answer for a request this server will not read.
-fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, u16> {
+fn read_request(reader: &mut impl BufRead, token: &str, trusted: &dyn Fn()) -> Result<Option<Request>, u16> {
     let line = match read_line_limited(reader, MAX_HEADERS) {
         Ok(Some(l)) => l,
         Ok(None) => return Ok(None),
@@ -330,8 +377,17 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, u16> {
     if length > MAX_BODY {
         return Err(413);
     }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).map_err(|_| 400u16)?;
+    // The token is checked before a byte of the body is read or any memory is reserved for it.
+    if !authorized(&req, token) {
+        return Err(401);
+    }
+    trusted();
+    let mut body = Vec::new();
+    let mut limited = std::io::Read::take(&mut *reader, length as u64);
+    std::io::Read::read_to_end(&mut limited, &mut body).map_err(|_| 400u16)?;
+    if body.len() != length {
+        return Err(400);
+    }
     Ok(Some(Request { body, ..req }))
 }
 
@@ -437,18 +493,42 @@ mod tests {
 
     #[test]
     fn a_request_is_read_with_its_body_and_the_next_one_waits() {
-        let raw = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\n{}POST";
+        let raw = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer t\r\nContent-Length: 2\r\n\r\n{}POST";
         let mut reader = BufReader::new(raw.as_bytes());
-        let r = read_request(&mut reader).ok().flatten().expect("a request");
+        let r = read_request(&mut reader, "t", &|| {}).ok().flatten().expect("a request");
         assert_eq!(r.body, b"{}");
-        assert!(read_request(&mut reader).is_err(), "a cut-off request is refused, not waited on forever");
+        assert!(read_request(&mut reader, "t", &|| {}).is_err(), "a cut-off request is refused, not waited on forever");
+    }
+
+    #[test]
+    fn a_body_is_not_read_before_the_token_is_checked() {
+        let raw = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 16000000\r\n\r\n{}";
+        let mut reader = BufReader::new(raw.as_bytes());
+        assert_eq!(read_request(&mut reader, "t", &|| panic!("trusted too early")).err(), Some(401));
+    }
+
+    #[test]
+    fn a_batch_past_the_cap_is_answered_with_an_error_not_dropped() {
+        let batch = Value::Array((0..=MAX_BATCH).map(|i| json!({"jsonrpc": "2.0", "id": i, "method": "ping"})).collect());
+        let r = respond(&request(&[("Host", "localhost:1"), ("Authorization", "Bearer t")], &batch.to_string()), "t", &mut echo);
+        assert_eq!(r.status, 400);
+        assert!(String::from_utf8_lossy(&r.body).contains("at most"));
+    }
+
+    #[test]
+    fn connections_are_capped_and_given_back() {
+        let held: Vec<_> = std::iter::from_fn(Slot::take).take(MAX_CONNECTIONS + 5).collect();
+        assert!(held.len() <= MAX_CONNECTIONS);
+        assert!(Slot::take().is_none());
+        drop(held);
+        assert!(Slot::take().is_some());
     }
 
     #[test]
     fn an_endless_header_is_refused_before_it_is_all_read() {
         let raw = format!("POST /mcp HTTP/1.1\r\nX-Long: {}", "a".repeat(MAX_HEADERS * 2));
         let mut reader = BufReader::new(raw.as_bytes());
-        assert_eq!(read_request(&mut reader).err(), Some(431));
+        assert_eq!(read_request(&mut reader, "t", &|| {}).err(), Some(431));
     }
 
     #[test]

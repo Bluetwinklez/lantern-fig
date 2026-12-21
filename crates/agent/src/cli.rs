@@ -87,9 +87,9 @@ fn output(program: &Path, args: &[&str]) -> Option<String> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
+        let _ = (&mut stdout).take(MAX_CAPTURE).read_to_string(&mut s);
         let mut e = String::new();
-        let _ = stderr.read_to_string(&mut e);
+        let _ = (&mut stderr).take(MAX_CAPTURE).read_to_string(&mut e);
         let _ = tx.send(format!("{s}\n{e}"));
     });
     match rx.recv_timeout(Duration::from_secs(20)) {
@@ -409,11 +409,32 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 
+/// The most of a program's standard error (or of a probe's output) that is kept.
+const MAX_CAPTURE: u64 = 4 << 20;
+/// The longest line of a program's standard output that is read; a longer one is skipped.
+const MAX_LINE: usize = 16 << 20;
+
+/// Read and drop up to the end of the current line; `false` at the end of the stream.
+fn skip_rest_of_line(reader: &mut impl BufRead) -> bool {
+    let mut rest = Vec::new();
+    loop {
+        rest.clear();
+        match reader.by_ref().take(MAX_LINE as u64).read_until(b'\n', &mut rest) {
+            Ok(0) | Err(_) => return false,
+            Ok(_) if rest.last() == Some(&b'\n') => return true,
+            Ok(_) => {}
+        }
+    }
+}
+
 /// Run one turn to the end, streaming text through `on_text`; Stop kills the program.
 pub fn run(turn: &Turn<'_>, on_text: &mut dyn FnMut(&str), cancel: &Arc<AtomicBool>) -> Outcome {
     let mut outcome = Outcome { session: turn.session.map(str::to_string), usage: Usage::default(), stopped: false, error: None };
-    let _ = std::fs::create_dir_all(turn.workdir);
     let name = turn.kind.label();
+    if let Err(e) = std::fs::create_dir_all(turn.workdir) {
+        outcome.error = Some(format!("can't make {} for {name}: {e}", turn.workdir.display()));
+        return outcome;
+    }
     // Declared before the child, so the copies outlive it: removed after it has exited.
     let mut staged = Staged(None);
     let files = match write_images(turn, &mut staged) {
@@ -442,9 +463,25 @@ pub fn run(turn: &Turn<'_>, on_text: &mut dyn FnMut(&str), cancel: &Arc<AtomicBo
     let (tx, rx) = channel::<String>();
     if let Some(stdout) = child.stdout.take() {
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if tx.send(line).is_err() {
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match (&mut reader).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if buf.len() > MAX_LINE && buf.last() != Some(&b'\n') {
+                    // A line past the cap is dropped whole, so one cannot fill the memory.
+                    if !skip_rest_of_line(&mut reader) {
+                        break;
+                    }
+                    continue;
+                }
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
+                if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
                     break;
                 }
             }
@@ -454,7 +491,9 @@ pub fn run(turn: &Turn<'_>, on_text: &mut dyn FnMut(&str), cancel: &Arc<AtomicBo
     if let Some(mut stderr) = child.stderr.take() {
         std::thread::spawn(move || {
             let mut s = String::new();
-            let _ = stderr.read_to_string(&mut s);
+            let _ = (&mut stderr).take(MAX_CAPTURE).read_to_string(&mut s);
+            // What follows is read and thrown away, so the program never blocks on a full pipe.
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
             let _ = etx.send(s);
         });
     }
@@ -516,6 +555,21 @@ pub fn run(turn: &Turn<'_>, on_text: &mut dyn FnMut(&str), cancel: &Arc<AtomicBo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_past_the_cap_is_skipped_to_its_end() {
+        let mut data = vec![b'x'; MAX_LINE * 2 + 10];
+        data.push(b'\n');
+        data.extend_from_slice(b"next\n");
+        let mut reader = BufReader::new(&data[..]);
+        let mut first = Vec::new();
+        (&mut reader).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut first).unwrap();
+        assert!(first.len() > MAX_LINE);
+        assert!(skip_rest_of_line(&mut reader));
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "next\n");
+    }
 
     fn texts(p: &[Parsed]) -> String {
         p.iter()

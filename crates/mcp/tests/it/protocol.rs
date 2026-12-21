@@ -386,3 +386,28 @@ fn json_results_are_sent_without_indentation() {
     let text = r["result"]["contents"][0]["text"].as_str().expect("a text resource");
     assert_eq!(text, compact(text), "resources send their JSON without indentation");
 }
+
+#[test]
+fn requests_past_the_batch_limit_get_an_error_each() {
+    let mut s = Server::headless();
+    let batch: Vec<Value> = (0..1003).map(|i| json!({"jsonrpc": "2.0", "id": i, "method": "ping"})).collect();
+    let r = reply(&mut s, &Value::Array(batch).to_string());
+    let answers = r.as_array().unwrap();
+    assert_eq!(answers.len(), 1003, "every request is answered");
+    assert!(answers[0]["result"].is_object());
+    assert_eq!(answers[1002]["id"], 1002);
+    assert!(answers[1002]["error"]["message"].as_str().unwrap().contains("at most"));
+}
+
+#[test]
+fn an_invalid_utf8_line_gets_a_parse_error_and_the_session_goes_on() {
+    let mut s = Server::headless();
+    let mut input: Vec<u8> = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\xff\"}\n".to_vec();
+    input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
+    let mut out = Vec::new();
+    s.serve(std::io::BufReader::new(&input[..]), &mut out).unwrap();
+    let lines: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["error"]["code"], -32700);
+    assert_eq!(lines[1]["id"], 2);
+}
