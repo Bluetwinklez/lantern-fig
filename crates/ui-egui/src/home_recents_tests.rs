@@ -595,3 +595,10 @@ fn the_open_recent_menu_asks_the_reader_whether_files_exist_and_never_the_file_s
     }
     assert_eq!(answer, vec![false], "a file that isn't there is reported once the reader has looked");
 }
+
+#[test]
+fn lottie_files_are_in_the_open_filter() {
+    assert!(crate::open::open_extensions().contains(&"lottie"));
+    assert!(crate::open::opens(Path::new("anim.LOTTIE")));
+    assert!(crate::open::is_document(Path::new("anim.lottie")));
+}
