@@ -412,3 +412,19 @@ fn opening_an_open_file_says_it_is_stale_and_reloads_on_request() {
     assert!(app.ds().unwrap().is_dirty(), "the unsaved edit is still there");
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn a_refresh_waits_while_a_save_of_the_tab_is_still_being_written() {
+    let path = temp_file("refresh-waits-for-save");
+    let (mut first, mut second) = two_windows(&path);
+    let uid = second.ds().unwrap().uid;
+    let writing = crate::cmd::file::PreparedNativeSave::prepare(&mut second, &json!({})).unwrap();
+    assert!(writing.is_some(), "a save is under way");
+    first.execute("shape.rectangle", &json!({"width": 100, "height": 50})).unwrap();
+    first.execute("file.save", &json!({})).unwrap();
+    assert_eq!(second.execute("file.refresh", &json!({})).unwrap()["refreshed"], json!([]), "left alone while its save is live");
+    drop(writing);
+    assert_eq!(second.execute("file.refresh", &json!({})).unwrap()["refreshed"], json!([uid]));
+    drop((first, second));
+    let _ = std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap());
+}

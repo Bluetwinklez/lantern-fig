@@ -60,7 +60,7 @@ struct QueuedSave {
 pub(crate) struct AsyncControl {
     tx: Sender<DoneSave>,
     rx: Receiver<DoneSave>,
-    in_flight: usize,
+    pub(crate) in_flight: usize,
     /// The tabs Save was chosen in while a save was being written: each is saved in turn once
     /// that one is committed, whichever tab is in front by then, under the file access roots the
     /// choice was made in (an agent's shortcut keeps its own).
@@ -152,10 +152,18 @@ fn is_save(r: &ControlRequest) -> bool {
     r.method == "engine.execute" && r.params.get("command").and_then(Value::as_str) == Some("file.save")
 }
 
+/// `file.saveAs` with a path: it writes a file like `file.save` does, so it waits its turn too
+/// rather than cancelling the save in flight.
+fn is_save_as_to_path(r: &ControlRequest) -> bool {
+    r.method == "engine.execute"
+        && r.params.get("command").and_then(Value::as_str) == Some("file.saveAs")
+        && r.params.get("params").and_then(|p| p.get("path")).and_then(Value::as_str).is_some()
+}
+
 /// One save at a time: a `file.save` request waits while another save is being written, so the
 /// two can't race each other to the file.
 pub(crate) fn waits_for_save(app: &FigApp, r: &ControlRequest) -> bool {
-    app.async_control.has_in_flight() && is_save(r)
+    app.async_control.has_in_flight() && (is_save(r) || is_save_as_to_path(r))
 }
 
 /// Write `prepared` (a panic is an error, so the save in flight always ends).

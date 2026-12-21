@@ -390,7 +390,8 @@ impl PreparedNativeSave {
         let Some(i) = s.docs.iter().position(|d| d.uid == uid && d.path.is_some() && !d.has_repaired_file()) else { return Ok(None) };
         let ds = &s.docs[i];
         let path = ds.path.clone().ok_or(EngineError::NoDocument)?;
-        if !lantern_fig_format::is_native_extension(&ext(&path)) {
+        // The same guard as an explicit save: an imported `.fig` and a preview are never written back.
+        if ext(&path) == "fig" || ds.preview.is_some() || ds.text_preview.is_some() || !lantern_fig_format::is_native_extension(&ext(&path)) {
             return Ok(None);
         }
         refuse_dropping_images(ds, &path)?;

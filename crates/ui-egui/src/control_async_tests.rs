@@ -158,3 +158,19 @@ fn an_export_stops_when_cancelled_or_when_its_client_gave_up() {
     assert!(!file.exists(), "nothing was written");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_save_as_with_a_path_waits_for_the_save_in_flight_like_a_save() {
+    let req = |command: &str, params: Value| {
+        let (reply, _rx) = channel();
+        ControlRequest { roots: None, id: json!(1), method: "engine.execute".into(), params: json!({"command": command, "params": params}), reply, state: Default::default() }
+    };
+    let mut app = FigApp::new(Session::new(), Box::new(NoServices));
+    let save_as = req("file.saveAs", json!({"path": "x.lfig"}));
+    assert!(!crate::control_async::waits_for_save(&app, &save_as), "nothing is being written");
+    app.async_control.in_flight = 1;
+    assert!(crate::control_async::waits_for_save(&app, &save_as));
+    assert!(crate::control_async::waits_for_save(&app, &req("file.save", json!({}))));
+    assert!(!crate::control_async::waits_for_save(&app, &req("file.saveAs", json!({}))), "no path: a dialog, not a write");
+    assert!(!crate::control_async::waits_for_save(&app, &req("shape.rectangle", json!({}))));
+}

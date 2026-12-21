@@ -253,6 +253,9 @@ pub(super) fn refresh(s: &mut Session, p: &Value) -> Result<Value> {
             || ds.text_preview.is_some()
             || ds.preview.is_some()
             || s.live_of(ds.uid).doc_uid.is_some()
+            // A background save is still to replace the file: the reload would replace the tab
+            // under it and drop its undo history.
+            || s.save_gates.iter().any(|(uid, gate)| *uid == ds.uid && gate.strong_count() > 0)
             || s.docs.iter().any(|b| b.branch_of.as_ref().is_some_and(|(uid, _)| *uid == ds.uid))
             // Undo/normalisation can copy the saved document without changing its contents.
             || (ds.is_dirty() && (ds.versions_changed || ds.doc != ds.saved_doc))
