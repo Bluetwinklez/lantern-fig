@@ -37,6 +37,17 @@ node.create does; its own box goes at the layer's x/y, or with x/y given, at x +
 arcInner, booleanOperation (a boolean group's operation, or an operand's own; null: the group's), operandOperation (a layer in a boolean \
 group: how it combines with the operands below it; null: the group's), constrainProportions, description, interactions, overflow, pluginData {k: v}";
 
+/// The most characters a command puts into one text layer: shaping more stalls the window.
+pub const MAX_TEXT_CHARS: usize = 1_000_000;
+
+/// Refuse `s` for a text layer when it is longer than [`MAX_TEXT_CHARS`].
+pub(crate) fn check_text_len(cmd: &str, s: &str) -> Result<()> {
+    if s.len() > MAX_TEXT_CHARS && s.chars().count() > MAX_TEXT_CHARS {
+        return Err(bad(cmd, format!("text is longer than {MAX_TEXT_CHARS} characters")));
+    }
+    Ok(())
+}
+
 /// CRLF, bare CR, U+2028 and U+2029 become LF, the only line ending text layout understands (editor insertion does the same).
 pub(crate) fn normalize_line_endings(s: &str) -> String {
     s.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}'], "\n")
@@ -974,6 +985,7 @@ fn apply_text(cmd: &str, doc: &mut Document, id: NodeId, props: &Map<String, Val
     match k {
         "characters" | "text" => {
             let s = string_val(v).ok_or_else(|| bad(cmd, "`characters` must be a string"))?;
+            check_text_len(cmd, &s)?;
             let n = doc.get_mut(id)?;
             let t = text_mut(cmd, n)?;
             let len = t.char_count();
@@ -1678,6 +1690,19 @@ pub fn describe(doc: &Document, id: NodeId) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn over_long_text_is_refused_at_create_and_set() {
+        let long = "x".repeat(MAX_TEXT_CHARS + 1);
+        let mut s = crate::Session::new();
+        let err = |r: Result<Value>| r.expect_err("refused").to_string();
+        assert!(err(s.execute("node.create", &json!({"type": "text", "text": long}))).contains("longer than"));
+        let id = s.execute("node.create", &json!({"type": "text", "text": "ok"})).unwrap()["id"].clone();
+        assert!(err(s.execute("text.set", &json!({"id": id, "characters": long}))).contains("longer than"));
+        assert!(err(s.execute("node.set", &json!({"ids": [id.clone()], "props": {"characters": long}}))).contains("longer than"));
+        let at_cap = "x".repeat(MAX_TEXT_CHARS);
+        s.execute("text.set", &json!({"id": id, "characters": at_cap})).unwrap();
+    }
 
     #[test]
     fn non_finite_percent_strings_are_rejected() {

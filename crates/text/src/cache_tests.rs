@@ -47,3 +47,22 @@ fn a_layout_begun_before_the_fonts_changed_is_not_kept() {
     assert!(Arc::ptr_eq(&stale, &kept), "the caller still gets its layout");
     assert!(!Arc::ptr_eq(&stale, &layout_cached(&t, None, None)), "but later lookups don't");
 }
+
+#[test]
+fn a_full_cache_drops_its_coldest_quarter_and_keeps_the_rest() {
+    let layout = Arc::new(crate::layout(&TextData::new("x"), None, None));
+    let mut c = crate::LayoutCache::default();
+    for i in 0..100u64 {
+        let entry = crate::Cached { text: TextData::new("x"), w: None, h: None, layout: layout.clone(), weight: 10, used: i };
+        c.buckets.entry(i).or_default().push(entry);
+        c.len += 1;
+        c.bytes += 10;
+    }
+    c.evict_coldest();
+    assert_eq!((c.len, c.bytes), (74, 740), "a quarter went, not everything");
+    assert!(!c.buckets.contains_key(&0) && !c.buckets.contains_key(&25), "the coldest went");
+    assert!(c.buckets.contains_key(&26) && c.buckets.contains_key(&99), "the warm and the newest stayed");
+    // The byte budget alone also makes it full.
+    c.bytes = crate::LAYOUT_CACHE_BYTES;
+    assert!(c.full());
+}

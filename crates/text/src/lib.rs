@@ -35,6 +35,15 @@ struct Cached {
     w: Option<u64>,
     h: Option<u64>,
     layout: std::sync::Arc<TextLayout>,
+    /// What it costs the cache ([`weight`]).
+    weight: usize,
+    /// When it was last asked for ([`LayoutCache::tick`]).
+    used: u64,
+}
+
+/// A rough size of an entry: the text cloned into it and the glyphs laid out from it.
+fn weight(t: &lantern_fig_doc::TextData) -> usize {
+    512 + t.characters.len().saturating_mul(64) + t.runs.len().saturating_mul(96)
 }
 
 impl Cached {
@@ -48,11 +57,45 @@ impl Cached {
 struct LayoutCache {
     buckets: std::collections::HashMap<u64, Vec<Cached>>,
     len: usize,
+    /// The sum of the entries' [`Cached::weight`].
+    bytes: usize,
+    /// Counts lookups, to tell which entry was used last.
+    tick: u64,
 }
 
-/// Layouts kept before the cache starts over (a page of distinct texts stays cached while it
+impl LayoutCache {
+    /// Drop the quarter of the entries that were used longest ago, so a full cache loses its
+    /// coldest texts one batch at a time instead of starting over.
+    fn evict_coldest(&mut self) {
+        let mut used: Vec<u64> = self.buckets.values().flatten().map(|e| e.used).collect();
+        if used.is_empty() {
+            return;
+        }
+        used.sort_unstable();
+        let cut = used[used.len() / 4];
+        let (mut len, mut bytes) = (0, 0);
+        self.buckets.retain(|_, bucket| {
+            bucket.retain(|e| e.used > cut);
+            len += bucket.len();
+            bytes += bucket.iter().map(|e| e.weight).sum::<usize>();
+            !bucket.is_empty()
+        });
+        (self.len, self.bytes) = (len, bytes);
+    }
+
+    fn full(&self) -> bool {
+        self.len >= LAYOUT_CACHE_MAX || self.bytes >= LAYOUT_CACHE_BYTES
+    }
+}
+
+/// Layouts kept before the coldest start to go (a page of distinct texts stays cached while it
 /// renders, pans and zooms).
-const LAYOUT_CACHE_MAX: usize = 4_096;
+#[cfg(not(test))]
+const LAYOUT_CACHE_MAX: usize = 16_384;
+#[cfg(test)]
+const LAYOUT_CACHE_MAX: usize = 64;
+/// The most the cached texts and their layouts are estimated to weigh ([`weight`]).
+const LAYOUT_CACHE_BYTES: usize = 96 * 1024 * 1024;
 /// Entries per fingerprint (texts that compare unequal to themselves, e.g. NaN sizes, can't pile up).
 const BUCKET_MAX: usize = 8;
 
@@ -95,8 +138,11 @@ pub fn layout_cached(t: &lantern_fig_doc::TextData, w: Option<f64>, h: Option<f6
     let (wb, hb) = (w.map(f64::to_bits), h.map(f64::to_bits));
     let key = fingerprint(t, wb, hb);
     let started = {
-        let c = layout_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(l) = c.buckets.get(&key).and_then(|b| b.iter().find(|c| c.is_for(t, wb, hb))) {
+        let mut c = layout_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        c.tick += 1;
+        let tick = c.tick;
+        if let Some(l) = c.buckets.get_mut(&key).and_then(|b| b.iter_mut().find(|c| c.is_for(t, wb, hb))) {
+            l.used = tick;
             return l.layout.clone();
         }
         layout_generation()
@@ -117,22 +163,21 @@ fn store_layout(
     if layout_generation() != started {
         return l;
     }
-    if c.len >= LAYOUT_CACHE_MAX {
-        *c = LayoutCache::default();
+    if c.full() {
+        c.evict_coldest();
     }
+    c.tick += 1;
+    let tick = c.tick;
+    let added = weight(t);
     let bucket = c.buckets.entry(key).or_default();
     if bucket.iter().any(|c| c.is_for(t, wb, hb)) {
         // Another thread laid it out meanwhile.
         return l;
     }
-    let dropped = if bucket.len() >= BUCKET_MAX {
-        bucket.remove(0);
-        1
-    } else {
-        0
-    };
-    bucket.push(Cached { text: t.clone(), w: wb, h: hb, layout: l.clone() });
-    c.len = c.len + 1 - dropped;
+    let dropped = if bucket.len() >= BUCKET_MAX { Some(bucket.remove(0).weight) } else { None };
+    bucket.push(Cached { text: t.clone(), w: wb, h: hb, layout: l.clone(), weight: added, used: tick });
+    c.len = c.len + 1 - usize::from(dropped.is_some());
+    c.bytes = (c.bytes + added).saturating_sub(dropped.unwrap_or(0));
     l
 }
 

@@ -397,7 +397,9 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if let NodeKind::Text(td) = &mut kind {
-        td.characters = super::props::normalize_line_endings(&string(p, "text").or_else(|| string(p, "characters")).unwrap_or_default());
+        let characters = string(p, "text").or_else(|| string(p, "characters")).unwrap_or_default();
+        super::props::check_text_len(cmd, &characters)?;
+        td.characters = super::props::normalize_line_endings(&characters);
         if w > 0.0 {
             td.auto_resize = TextAutoResize::Height;
         }
