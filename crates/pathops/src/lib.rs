@@ -29,6 +29,8 @@ mod loose;
 mod loose_tests;
 #[cfg(test)]
 mod ops_tests;
+#[cfg(test)]
+mod precheck_tests;
 mod points;
 mod round;
 #[cfg(test)]
@@ -125,10 +127,67 @@ fn binary_by(a: &BezPath, b: &BezPath, rule: linesweeper::FillRule, op: lineswee
     if !finite(a) || !finite(b) {
         return Err(PathOpsError::BadInput);
     }
-    let (a, b) = (closed(a), closed(b));
+    let (a, b) = (closed(&checked(a)?), closed(&checked(b)?));
     budget::check([&a, &b])?;
     let contours = sweep(|| linesweeper::binary_op(&a, &b, rule, op).map_err(|_| PathOpsError::BadInput))?;
     Ok(solid_contours(&contours))
+}
+
+/// A curve whose control points all lie within this of each other, but not on one point, is
+/// near-degenerate: the sweep orders curves by comparing them and has panicked on such input.
+const MIN_CURVE_EXTENT: f64 = 1e-6;
+
+/// `path` made safe for the sweep: segments that stay on one point are dropped, and a curve
+/// that is almost, but not exactly, a point is refused ([`PathOpsError::BadInput`]). Panics can't
+/// be caught on wasm32 (see [`sweep`]), so this is what keeps degenerate geometry from stopping
+/// the page there; it is the same everywhere so the native tests cover it.
+pub fn checked(path: &BezPath) -> Result<BezPath, PathOpsError> {
+    let mut out = BezPath::new();
+    let mut start = Point::ZERO;
+    let mut cur = Point::ZERO;
+    for el in path.elements() {
+        let mut buf = [Point::ZERO; 3];
+        let count = match el {
+            PathEl::MoveTo(p) => {
+                (start, cur) = (*p, *p);
+                out.push(*el);
+                continue;
+            }
+            PathEl::ClosePath => {
+                cur = start;
+                out.push(*el);
+                continue;
+            }
+            PathEl::LineTo(p) => {
+                buf[0] = *p;
+                1
+            }
+            PathEl::QuadTo(a, b) => {
+                (buf[0], buf[1]) = (*a, *b);
+                2
+            }
+            PathEl::CurveTo(a, b, c) => {
+                (buf[0], buf[1], buf[2]) = (*a, *b, *c);
+                3
+            }
+        };
+        let points = &buf[..count];
+        let (mut lo, mut hi) = (cur, cur);
+        for p in points {
+            lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+            hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        let extent = (hi.x - lo.x).max(hi.y - lo.y);
+        if extent == 0.0 {
+            continue;
+        }
+        if extent < MIN_CURVE_EXTENT && points.len() > 1 {
+            return Err(PathOpsError::BadInput);
+        }
+        cur = points[points.len() - 1];
+        out.push(*el);
+    }
+    Ok(out)
 }
 
 /// The thinnest contour (mean width, document units) kept from a sweep: narrower ones are slivers
