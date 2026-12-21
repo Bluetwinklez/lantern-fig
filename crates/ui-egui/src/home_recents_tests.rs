@@ -575,3 +575,23 @@ fn files_deleted_while_in_view_show_as_gone() {
     // Well under the regular interval, so only the focus can have caused it.
     assert!(wait_n(&mut h, "art", false, 30), "read again on getting the focus back");
 }
+
+#[test]
+fn the_open_recent_menu_asks_the_reader_whether_files_exist_and_never_the_file_system() {
+    let missing = std::env::temp_dir().join("lantern-fig-no-such-recent-file.lfig").to_string_lossy().into_owned();
+    let ctx = crate::framework::headless_context();
+    let mut recents = crate::home_recents::Recents::default();
+    let paths = vec![missing.clone()];
+    // Not looked at yet: it counts as there, instead of this thread asking the disk.
+    assert_eq!(recents.exist(&ctx, &paths, 0.0), vec![true]);
+    // The reader's answer arrives later.
+    let mut answer = vec![true];
+    for i in 0..400 {
+        answer = recents.exist(&ctx, &paths, f64::from(i));
+        if answer == [false] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(answer, vec![false], "a file that isn't there is reported once the reader has looked");
+}

@@ -633,6 +633,16 @@ impl Cache {
         self.entries.get(path).map(|e| e.result.as_ref().map_err(String::as_str))
     }
 
+    /// Take in what another copy of this cache (one a worker read libraries into) holds for
+    /// `paths`, replacing what this one has for them.
+    pub fn adopt(&mut self, other: Cache, paths: &[String]) {
+        for path in paths {
+            if let Some(entry) = other.entries.get(path) {
+                self.entries.insert(path.clone(), entry.clone());
+            }
+        }
+    }
+
     /// Remember `result` for `path` (a library fetched from a server).
     pub fn insert(&mut self, path: &str, result: std::result::Result<Arc<PublishedLibrary>, String>) {
         if self.entries.len() >= MAX_CACHED && !self.entries.contains_key(path) {
@@ -1716,3 +1726,20 @@ pub fn published_variables(lib: &PublishedLibrary) -> impl Iterator<Item = &Vari
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+
+    #[test]
+    fn a_cache_adopts_only_the_listed_paths_a_worker_read() {
+        let mut ours = Cache::default();
+        let mut theirs = Cache::default();
+        theirs.insert("a", Err("not there".into()));
+        theirs.insert("b", Err("not there either".into()));
+        ours.adopt(theirs, &["a".to_string(), "missing".to_string()]);
+        assert_eq!(ours.cached("a").map(|r| r.is_err()), Some(true), "what the worker read is taken in");
+        assert!(ours.cached("b").is_none(), "paths that weren't asked for stay out");
+        assert!(ours.cached("missing").is_none());
+    }
+}

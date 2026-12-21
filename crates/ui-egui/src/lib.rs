@@ -744,6 +744,9 @@ pub struct UiState {
     pub(crate) pending_file_job: Option<pending_open::FileJob>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) export_flight: Option<export_panel::ExportFlight>,
+    /// The enabled libraries being re-read on a worker, with the paths read.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) library_job: Option<std::sync::mpsc::Receiver<(lantern_fig_engine::library::Cache, Vec<String>)>>,
     /// The latest successful file import's summary and compatibility notes.
     pub import_report: Option<import_report::Report>,
     pub(crate) fig_import_retries: std::collections::VecDeque<import_report::FigRetry>,
@@ -961,6 +964,8 @@ impl Default for UiState {
             pending_file_job: None,
             #[cfg(not(target_arch = "wasm32"))]
             export_flight: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            library_job: None,
             import_report: None,
             fig_import_retries: Default::default(),
             font_checks: Vec::new(),

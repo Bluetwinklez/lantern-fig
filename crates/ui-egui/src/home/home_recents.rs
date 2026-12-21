@@ -507,6 +507,13 @@ impl Recents {
         }
     }
 
+    /// Whether each of `paths` is there, from the dates this keeps for the Home screen: asked for
+    /// on the reader's thread, never here. A file not looked at yet counts as there.
+    pub(crate) fn exist(&mut self, ctx: &egui::Context, paths: &[String], time: f64) -> Vec<bool> {
+        self.refresh(ctx, paths, time);
+        paths.iter().map(|p| self.files.get(p).and_then(|k| k.stat).is_none_or(|s| s.exists)).collect()
+    }
+
     /// The picture for `path` (asking for it when the card is in view and the file has changed
     /// since): its page colour, its texture and its opacity while it fades in. `None` while there is
     /// nothing to show yet, and for a file that isn't there.

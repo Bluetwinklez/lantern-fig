@@ -309,6 +309,19 @@ fn build_listing(app: &FigApp, doc: &Document, q: &str, key: (u64, String, u64))
 /// the Assets panel shows, so the style pickers list library styles too. A library this file
 /// hasn't tried to read yet (just opened or added) is read at once.
 pub(crate) fn refresh_libraries(app: &mut FigApp, ctx: &egui::Context) {
+    // Libraries a worker re-read since the last tick are taken in here.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(job) = &app.ui.library_job {
+        match job.try_recv() {
+            Ok((read, paths)) => {
+                app.session.libraries.adopt(read, &paths);
+                app.ui.library_job = None;
+                ctx.request_repaint();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => app.ui.library_job = None,
+        }
+    }
     let Ok(doc) = app.session.doc() else { return };
     if doc.libraries.enabled.is_empty() {
         return;
@@ -323,8 +336,32 @@ pub(crate) fn refresh_libraries(app: &mut FigApp, ctx: &egui::Context) {
     let tried: Vec<String> = ctx.data(|d| d.get_temp(tried_id)).unwrap_or_default();
     let unread_here = paths.iter().any(|p| !is_server_link(p) && app.session.libraries.cached(p).is_none() && !tried.contains(p));
     if unread_here || last.is_none_or(|l| now - l >= LIBRARY_REFRESH) {
-        for p in &paths {
-            let _ = app.session.libraries.load(p);
+        // A library not read yet is read at once; the periodic look at files already read (a stat,
+        // and a parse of what changed) happens on a worker, so a slow or removed drive can't stall
+        // frames.
+        #[cfg(not(target_arch = "wasm32"))]
+        let background = !unread_here;
+        #[cfg(target_arch = "wasm32")]
+        let background = false;
+        if !background {
+            for p in &paths {
+                let _ = app.session.libraries.load(p);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if background && app.ui.library_job.is_none() {
+            let mut cache = app.session.libraries.clone();
+            let read = paths.clone();
+            let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
+            match crate::control_async::spawn_file_job("lantern-fig-libraries", ctx, roots, move || {
+                for p in &read {
+                    let _ = cache.load(p);
+                }
+                (cache, read)
+            }) {
+                Ok(job) => app.ui.library_job = Some(job),
+                Err(e) => log::warn!("library refresh: {e}"),
+            }
         }
         ctx.data_mut(|d| {
             d.insert_temp(id, now);
