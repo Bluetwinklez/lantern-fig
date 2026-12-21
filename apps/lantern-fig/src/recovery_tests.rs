@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use lantern_fig_engine::Session;
-use lantern_fig_format::EXTENSION;
+use crate::recovery::COPY_EXTENSION as EXTENSION;
 use lantern_fig_engine::doc::{ImageData, ImageLoader};
 use serde_json::json;
 

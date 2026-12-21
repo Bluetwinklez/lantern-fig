@@ -1,7 +1,7 @@
 // Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 //! Recovery copies, so a crash, a forced quit or a power cut loses at most a few seconds of work.
 //!
-//! While the app runs, each document with unsaved changes is copied to `Recovery/<pid>/<uid>.lfig`
+//! While the app runs, each document with unsaved changes is copied to `Recovery/<pid>/<uid>.figcraft`
 //! in the config folder, in the background, at most every [`INTERVAL`] seconds, and the copy goes
 //! after the second successful disk save since it first needed a copy, or when the document is
 //! closed. A reverted edit can also make its copy unnecessary. The app holds a lock on its folder.
@@ -36,6 +36,10 @@ use serde_json::json;
 
 /// Seconds between copies of a document that keeps changing.
 pub const INTERVAL: f64 = 10.0;
+
+/// Recovery copies keep the legacy extension: the recovery folder is shared with older builds, which
+/// only look for that one (the new `.lfig` marker stays out of shared stores).
+pub(crate) const COPY_EXTENSION: &str = LEGACY_EXTENSION;
 
 const LOCK: &str = "lock";
 
@@ -278,7 +282,7 @@ impl Recovery {
         for (uid, w) in self.written.extract_if(|uid, w| {
             s.docs.iter().find(|d| d.uid == *uid).is_none_or(|d| !needs_copy(s, d) && d.disk_saves() != w.disk_saves_at_start + 1)
         }) {
-            let path = self.dir.join(format!("{uid}.{EXTENSION}"));
+            let path = self.dir.join(format!("{uid}.{COPY_EXTENSION}"));
             let note = path.with_extension(ONLINE);
             Self::cancel_in_flight(&mut self.stale, uid, w, path, note, wait);
         }
@@ -288,7 +292,7 @@ impl Recovery {
     pub fn write(&mut self, s: &Session, wait: bool) {
         self.clean_up(s, wait);
         for d in s.docs.iter().filter(|d| needs_copy(s, d)) {
-            let path = self.dir.join(format!("{}.{EXTENSION}", d.uid));
+            let path = self.dir.join(format!("{}.{COPY_EXTENSION}", d.uid));
             let note = path.with_extension(ONLINE);
             // A dropped copy's cleanup would remove the new copy: it ends first.
             if let Some(k) = self.stale.iter().position(|(uid, _)| *uid == d.uid) {
