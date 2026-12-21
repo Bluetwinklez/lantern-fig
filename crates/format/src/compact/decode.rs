@@ -68,13 +68,24 @@ pub(crate) fn parse_compact_document(text: &str) -> Result<(Document, Header), F
 pub(crate) fn parse_compact_document_with_budget(text: &str, budget: usize) -> Result<(Document, Header), FormatError> {
     let header = lantern_lantern_fig_format::read_header(text).map_err(|e| FormatError::Corrupt(e.to_string()))?;
     lantern_lantern_fig_format::check_version(&header).map_err(|e| FormatError::Newer(e.0))?;
-    if text.contains("\"minReader\"") || text.contains("\\u") {
+    if text.contains("\"minReader\"") || text.contains("\"format\"") || text.contains("\\u") {
         #[derive(Deserialize)]
         struct ReaderRequirement {
             #[serde(rename = "minReader")]
             min_reader: Option<u64>,
+            format: Option<Value>,
         }
         let requirement: ReaderRequirement = serde_json::from_str(text).map_err(|e| FormatError::Corrupt(e.to_string()))?;
+        if let Some(label) = requirement.format.as_ref().filter(|v| !v.is_null()) {
+            let known = label.as_str().is_some_and(|s| s == crate::FORMAT || s == crate::LEGACY_EXTENSION);
+            if !known {
+                return Err(FormatError::Corrupt(format!(
+                    "the file says it is \"{}\", not a {} document",
+                    label.as_str().unwrap_or("(not text)"),
+                    crate::FORMAT
+                )));
+            }
+        }
         if let Some(required) = requirement.min_reader.filter(|&v| v > u64::from(crate::VERSION)) {
             return Err(FormatError::Newer(u32::try_from(required).unwrap_or(u32::MAX)));
         }

@@ -40,6 +40,19 @@ pub(crate) fn recovered_document(loaded: lantern_fig_format::Loaded, path: Optio
 /// opens, while a device, a pipe or an absurd file is refused before it is read (#1114).
 pub const MAX_DOCUMENT_FILE: u64 = 16 << 30;
 
+/// The largest file read whole into memory for an import, by extension. Only a native file is
+/// streamed (and so may be huge); every other format is parsed from one buffer, so a file far
+/// beyond what a real design of that kind weighs is refused before it is read.
+pub(crate) fn import_cap(ext: &str) -> u64 {
+    const MIB: u64 = 1 << 20;
+    match ext {
+        "json" | "svg" | "lottie" => 256 * MIB,
+        "sketch" | "xd" | "penpot" | "fig" => 2048 * MIB,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "avif" => 512 * MIB,
+        _ => MAX_DOCUMENT_FILE,
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn read(path: &str) -> Result<Vec<u8>> {
     crate::file_access::read_capped(path, MAX_DOCUMENT_FILE)
@@ -111,7 +124,7 @@ pub(super) fn load_path_with_budget(path: &str, variables: Option<&Value>, highe
         crate::library::resolve_links(&mut loaded.doc, path);
         return Ok((loaded, false, false));
     }
-    let bytes = read(path)?;
+    let bytes = read_capped(path, import_cap(&ext(path)))?;
     let sibling = if variables.is_none() { sibling_variables(path) } else { None };
     let (mut loaded, rest, retryable) = load_with(&bytes, path, variables.or(sibling.as_ref()), &rest_images(path), higher)?;
     crate::library::resolve_links(&mut loaded.doc, path);
@@ -1067,5 +1080,30 @@ mod penpot_svg_v10_tests {
         assert_eq!(report["missing"], 1);
         assert_eq!(report["fonts"][0]["family"], "Definitely Never Installed V10 Font Q7");
         assert_eq!(report["fonts"][0]["layers"][0], "Caption");
+    }
+}
+
+#[cfg(test)]
+mod import_cap_tests {
+    use super::*;
+
+    #[test]
+    fn every_format_has_a_cap_below_the_native_one() {
+        for e in ["json", "svg", "lottie", "sketch", "xd", "penpot", "fig", "png", "jpg"] {
+            assert!(import_cap(e) < MAX_DOCUMENT_FILE, "{e}");
+        }
+        assert_eq!(import_cap("figcraft"), MAX_DOCUMENT_FILE);
+    }
+
+    #[test]
+    fn a_json_file_over_its_cap_is_refused_before_it_is_read() {
+        let dir = std::env::temp_dir().join(format!("lfig-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.json");
+        let f = std::fs::File::create(&path).unwrap();
+        f.set_len(import_cap("json") + 1).unwrap();
+        drop(f);
+        assert!(load(path.to_str().unwrap()).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

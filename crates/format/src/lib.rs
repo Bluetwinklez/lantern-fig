@@ -1591,6 +1591,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_a_foreign_format_label_is_refused() {
+        let d = Document::new("Labelled");
+        let mut json = to_json(&d).unwrap();
+        json["format"] = serde_json::json!("something-else");
+        let err = load_bytes(&serde_json::to_vec(&json).unwrap()).unwrap_err().to_string();
+        assert!(err.contains("something-else"), "{err}");
+        json["format"] = serde_json::json!(7);
+        assert!(load_bytes(&serde_json::to_vec(&json).unwrap()).is_err());
+        json.as_object_mut().unwrap().remove("format");
+        assert!(load_bytes(&serde_json::to_vec(&json).unwrap()).is_ok(), "older unlabeled files still open");
+    }
+
+    #[test]
     fn native_roundtrip_preserves_dimensions_when_the_codec_cannot_be_probed() {
         // Original opaque fixture models an image whose codec is unavailable in this build.
         let mut doc = Document::new("Unavailable codec");
