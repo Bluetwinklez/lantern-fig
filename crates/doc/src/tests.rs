@@ -1164,3 +1164,28 @@ fn remove_children_removes_every_subtree_and_keeps_the_parent() {
     assert!(!doc.contains(inner) && !doc.contains(leaf));
     assert!(doc.get(frame).unwrap().children.is_empty());
 }
+
+#[test]
+fn nesting_deeper_than_the_limit_is_refused_when_moving_and_cut_off_by_repair() {
+    let mut d = Document::new("deep");
+    let page = d.first_page().unwrap();
+    // `insert` itself is not limited: a loader can build any chain, and repair then cuts it.
+    let mut chain = vec![d.create(page, NodeKind::Frame, "F", 0.0, 0.0, 10.0, 10.0).unwrap()];
+    while chain.len() < MAX_TREE_DEPTH + 100 {
+        let parent = *chain.last().unwrap();
+        chain.push(d.create(parent, NodeKind::Frame, "F", 0.0, 0.0, 10.0, 10.0).unwrap());
+    }
+    assert!(d.nest_depth_ok(chain[MAX_TREE_DEPTH - 2], 1));
+    assert!(!d.nest_depth_ok(chain[MAX_TREE_DEPTH - 1], 1));
+    d.repair();
+    assert!(d.validate().is_empty(), "{:?}", d.validate());
+    assert!(d.node(chain[MAX_TREE_DEPTH - 1]).is_some(), "the layers within the limit stay");
+    assert!(d.node(chain[MAX_TREE_DEPTH]).is_none(), "the first layer past the limit is gone, with what it held");
+    assert!(d.node(*chain.last().unwrap()).is_none());
+    // Moving a layer (with what it holds) where it would go past the limit is refused.
+    let lone = d.create(page, NodeKind::Frame, "Lone", 0.0, 0.0, 10.0, 10.0).unwrap();
+    d.create(lone, NodeKind::Frame, "Inner", 0.0, 0.0, 5.0, 5.0).unwrap();
+    let deepest = chain[MAX_TREE_DEPTH - 1];
+    assert!(d.reparent(lone, deepest, None).is_err());
+    assert!(d.reparent(lone, chain[MAX_TREE_DEPTH - 3], None).is_ok(), "two levels fit under the one before");
+}

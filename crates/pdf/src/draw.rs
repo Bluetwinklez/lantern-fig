@@ -22,6 +22,11 @@ use crate::print::Ink;
 pub(crate) const MAX_DEPTH: usize = lantern_fig_render::MAX_EXPORT_DEPTH;
 /// Largest side of any raster made for the PDF, in pixels.
 pub(crate) const MAX_RASTER_SIDE: f64 = 4096.0;
+/// What all the rasters of one export may add up to, in pixels (about 384 MB as RGBA): past it
+/// each comes out at a lower resolution.
+pub(crate) const RASTER_BUDGET_PIXELS: u64 = 96 * 1024 * 1024;
+/// Every raster may have at least this many pixels, whatever is left of the budget.
+const MIN_RASTER_PIXELS: u64 = 4096;
 
 #[derive(Clone, Copy)]
 pub(crate) struct PaintSize {
@@ -54,6 +59,8 @@ pub(crate) struct Exporter<'a> {
     pub bleed_root: Option<(NodeId, f64)>,
     pub(crate) fonts: HashMap<u32, Option<krilla::text::Font>>,
     images: HashMap<String, Option<(Image, u32, u32)>>,
+    /// Pixels left of [`RASTER_BUDGET_PIXELS`] for this export's rasters.
+    raster_left: std::cell::Cell<u64>,
 }
 
 pub(crate) fn to_xf(a: Affine) -> Transform {
@@ -234,7 +241,23 @@ impl<'a> Exporter<'a> {
             bleed_root: None,
             fonts: HashMap::new(),
             images: HashMap::new(),
+            raster_left: std::cell::Cell::new(RASTER_BUDGET_PIXELS),
         }
+    }
+
+    /// The scale to render a `width` x `height` area at, given the wanted scale `k`: lowered so
+    /// the raster fits what is left of the export's budget ([`RASTER_BUDGET_PIXELS`]), which it
+    /// then takes from.
+    pub(crate) fn charge_raster(&self, width: f64, height: f64, mut k: f64) -> f64 {
+        let pixels = |k: f64| (width * k).ceil().max(1.0) * (height * k).ceil().max(1.0);
+        let left = self.raster_left.get().max(MIN_RASTER_PIXELS) as f64;
+        let want = pixels(k);
+        if want > left {
+            // The ceilings can push the result a little over: take a hair off.
+            k *= (left / want).sqrt() * 0.999;
+        }
+        self.raster_left.set(self.raster_left.get().saturating_sub(pixels(k) as u64));
+        k
     }
 
     /// The colour model of what's drawn now: CMYK when printing in it, but never in soft masks
@@ -618,6 +641,7 @@ impl<'a> Exporter<'a> {
         if side > MAX_RASTER_SIDE {
             k *= MAX_RASTER_SIDE / side;
         }
+        k = self.charge_raster(bb.width(), bb.height(), k);
         let (pw, ph) = ((bb.width() * k).ceil().max(1.0) as u32, (bb.height() * k).ceil().max(1.0) as u32);
         let Some(prep) = lantern_fig_render::paint::prepare(p, w, h, k, self.doc) else { return };
         let Some(mut pix) = tiny_skia::Pixmap::new(pw, ph) else { return };

@@ -44,6 +44,11 @@ pub enum SvgError {
 const RASTER_SCALE: f64 = 2.0;
 /// Largest side of an embedded render, in pixels.
 const MAX_RASTER_SIDE: f64 = 4096.0;
+/// What all the images embedded in one SVG may add up to, in pixels (about 384 MB as RGBA): past
+/// it each comes out at a lower resolution.
+const RASTER_BUDGET_PIXELS: u64 = 96 * 1024 * 1024;
+/// Every image may have at least this many pixels, whatever is left of the budget.
+const MIN_RASTER_PIXELS: u64 = 4096;
 
 #[derive(Clone, Debug)]
 pub struct SvgOptions {
@@ -98,6 +103,8 @@ struct W<'a> {
     next_suffix: std::collections::HashMap<String, usize>,
     /// The `<image>` written to `defs` per image key, so paints of one image share its bytes.
     images: std::collections::HashMap<String, String>,
+    /// Pixels left of [`RASTER_BUDGET_PIXELS`] for the images embedded in this file.
+    raster_left: std::cell::Cell<u64>,
 }
 
 fn clip_url(clip: &str) -> String {
@@ -200,6 +207,21 @@ impl PaintAttrs {
 }
 
 impl W<'_> {
+    /// [`raster_view`] of `b` at `k`, lowered to fit what is left of the file's image budget,
+    /// which the view then takes from.
+    fn raster_view(&self, b: Rect, k: f64) -> Option<View> {
+        let view = raster_view(b, k)?;
+        let pixels = |v: &View| u64::from(v.width) * u64::from(v.height);
+        let left = self.raster_left.get().max(MIN_RASTER_PIXELS);
+        let view = if pixels(&view) > left {
+            raster_view(b, view.scale * (left as f64 / pixels(&view) as f64).sqrt() * 0.999)?
+        } else {
+            view
+        };
+        self.raster_left.set(self.raster_left.get().saturating_sub(pixels(&view)));
+        Some(view)
+    }
+
     fn id(&mut self, prefix: &str) -> String {
         loop {
             self.next += 1;
@@ -960,7 +982,7 @@ impl W<'_> {
     /// from what lies under it among the exported layers (`opacity`: the layer's, when the image
     /// isn't inside its group).
     fn backdrop_image(&self, id: NodeId, opacity: Option<f32>) -> Option<String> {
-        let view = raster_view(backdrop::shape_bounds(self.doc, id)?, RASTER_SCALE)?;
+        let view = self.raster_view(backdrop::shape_bounds(self.doc, id)?, RASTER_SCALE)?;
         let pix = backdrop::effects_beneath(self.doc, self.roots, id, &view, None)?;
         self.image(&pix, &view, opacity, None)
     }
@@ -980,7 +1002,7 @@ impl W<'_> {
         if !whole {
             return false;
         }
-        let Some(view) = lantern_fig_render::raster_bounds(self.doc, id).and_then(|b| raster_view(b, RASTER_SCALE)) else { return false };
+        let Some(view) = lantern_fig_render::raster_bounds(self.doc, id).and_then(|b| self.raster_view(b, RASTER_SCALE)) else { return false };
         // The renderer applies the layer's opacity; its blend mode applies to the SVG beneath.
         let Some(img) = lantern_fig_render::render_alone(self.doc, id, &view, Alone::WithEffects).and_then(|p| self.image(&p, &view, None, None)) else {
             return false;
@@ -1017,7 +1039,7 @@ impl W<'_> {
         let sc = world.determinant().abs().sqrt();
         let cell = noises.iter().map(|nz| nz.grain().0.min(nz.grain().1) * 2.0).fold(f64::INFINITY, f64::min) * sc;
         let k = if cell.is_finite() && cell > 0.0 { (2.0 / cell).clamp(RASTER_SCALE, 4.0) } else { RASTER_SCALE };
-        let Some(view) = self.doc.world_render_bounds(id).and_then(|b| raster_view(b, k)) else { return String::new() };
+        let Some(view) = self.doc.world_render_bounds(id).and_then(|b| self.raster_view(b, k)) else { return String::new() };
         let Some(layer) = lantern_fig_render::render_alone(self.doc, id, &view, Alone::Plain) else { return String::new() };
         let xf = view.transform() * world;
         let mut out = String::new();
@@ -1282,6 +1304,7 @@ pub fn try_export_svg(doc: &Document, ids: &[NodeId], opts: &SvgOptions) -> Resu
         used_ids: Default::default(),
         next_suffix: Default::default(),
         images: Default::default(),
+        raster_left: std::cell::Cell::new(RASTER_BUDGET_PIXELS),
     };
     for id in ids {
         let parent_xf = doc.node(*id).and_then(|n| n.parent).map(|p| doc.world_transform(p)).unwrap_or(Affine::IDENTITY);

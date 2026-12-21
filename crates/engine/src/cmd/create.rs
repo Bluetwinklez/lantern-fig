@@ -439,6 +439,9 @@ fn create_layer(s: &mut Session, p: &Value) -> Result<Value> {
         node.height = th;
     }
     let index = crate::params::opt_index(cmd, p, "index")?;
+    if !doc.nest_depth_ok(parent, 1) {
+        return Err(bad(cmd, format!("layers can't be nested more than {} deep", lantern_fig_doc::MAX_TREE_DEPTH)));
+    }
     doc.insert(node, parent, index)?;
     if let Some(Value::Object(props)) = get(p, "props") {
         super::props::apply(cmd, doc, nid, props)?;

@@ -78,6 +78,10 @@ struct Walk<'a> {
 /// (`lantern_fig_render::MAX_EXPORT_DEPTH`), so a crafted chain can't overflow the stack (#1062).
 const MAX_RENDER_DEPTH: usize = 256;
 
+/// Deepest nesting of layers a document keeps (a page is 0, its layers 1): inserting, moving and
+/// repairing hold to it, so a crafted file can't make a recursive walk overflow the stack.
+pub const MAX_TREE_DEPTH: usize = 512;
+
 /// Stable node identifier, unique within a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -616,6 +620,45 @@ impl Document {
         false
     }
 
+    /// Whether `extra` more levels of layers fit under `parent` without passing [`MAX_TREE_DEPTH`]:
+    /// what commands that add layers ask before they do (`insert` itself is not limited).
+    pub fn nest_depth_ok(&self, parent: NodeId, extra: usize) -> bool {
+        self.depth_of(parent) + extra <= MAX_TREE_DEPTH
+    }
+
+    /// How many ancestors `id` has (a page: 0), counting no further than [`MAX_TREE_DEPTH`] + 2.
+    fn depth_of(&self, id: NodeId) -> usize {
+        let mut depth = 0;
+        let mut cur = self.node(id).and_then(|n| n.parent);
+        while let Some(c) = cur {
+            depth += 1;
+            if depth > MAX_TREE_DEPTH + 1 {
+                break;
+            }
+            cur = self.node(c).and_then(|n| n.parent);
+        }
+        depth
+    }
+
+    /// How many levels of layers lie below `id` (a layer with no children: 0), without recursion.
+    fn height_of(&self, id: NodeId) -> usize {
+        let mut deepest = 0;
+        let mut visited = 0usize;
+        let mut stack = vec![(id, 0usize)];
+        while let Some((c, d)) = stack.pop() {
+            visited += 1;
+            if visited > self.nodes.len() {
+                // More steps than nodes: the children loop. Fail closed.
+                return usize::MAX / 2;
+            }
+            deepest = deepest.max(d);
+            if let Some(n) = self.node(c) {
+                stack.extend(n.children.iter().map(|k| (*k, d + 1)));
+            }
+        }
+        deepest
+    }
+
     /// Ancestors from the parent up to (and including) the page.
     pub fn ancestors(&self, id: NodeId) -> Vec<NodeId> {
         let mut out = Vec::new();
@@ -750,6 +793,9 @@ impl Document {
         let node = self.get(id)?;
         if node.is_page() {
             return Err(DocError::Invalid("pages can't be moved into nodes".into()));
+        }
+        if self.depth_of(new_parent) + 1 + self.height_of(id) > MAX_TREE_DEPTH {
+            return Err(DocError::Invalid(format!("layers can't be nested more than {MAX_TREE_DEPTH} deep")));
         }
         if matches!(node.kind, NodeKind::Section { .. }) && !self.takes_sections(new_parent) {
             return Err(DocError::Invalid("sections go on the page or in other sections, not in frames or groups".into()));
@@ -1338,6 +1384,25 @@ impl Document {
                 && let Some(n) = self.nodes.get_mut(id)
             {
                 n.make_mut().children = keep;
+            }
+        }
+        // Layers nested deeper than the limit are cut off, with what they hold (the walk is
+        // iterative: a file nested 100,000 deep is a valid input here).
+        let mut too_deep: Vec<(NodeId, NodeId)> = Vec::new();
+        let mut walk: Vec<(NodeId, usize)> = self.nodes.iter().filter(|(_, n)| n.is_page() && n.parent.is_none()).map(|(k, _)| (*k, 0)).collect();
+        while let Some((id, depth)) = walk.pop() {
+            let Some(n) = self.nodes.get(&id) else { continue };
+            for child in &n.children {
+                if depth + 1 > MAX_TREE_DEPTH {
+                    too_deep.push((id, *child));
+                } else {
+                    walk.push((*child, depth + 1));
+                }
+            }
+        }
+        for (parent, child) in too_deep {
+            if let Some(p) = self.nodes.get_mut(&parent) {
+                p.make_mut().children.retain(|c| *c != child);
             }
         }
         // Nodes not under a page (orphans, detached subtrees, cycles) are removed.

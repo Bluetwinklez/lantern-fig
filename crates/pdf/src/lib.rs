@@ -227,6 +227,8 @@ mod backdrop_tests;
 #[cfg(test)]
 mod depth_tests;
 #[cfg(test)]
+mod raster_budget_tests;
+#[cfg(test)]
 mod effect_order_tests;
 #[cfg(test)]
 mod export_tests;

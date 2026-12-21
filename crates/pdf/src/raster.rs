@@ -55,6 +55,7 @@ impl Exporter<'_> {
         if side > MAX_RASTER_SIDE {
             k *= MAX_RASTER_SIDE / side;
         }
+        k = self.charge_raster(b.width(), b.height(), k);
         let (w, h) = ((b.width() * k).ceil().max(1.0), (b.height() * k).ceil().max(1.0));
         Some(View { origin: (b.x0, b.y0), scale: k, width: w as u32, height: h as u32 })
     }
