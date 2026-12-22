@@ -337,6 +337,15 @@ impl Plan {
     }
 }
 
+/// What the log says in place of eframe's ERROR line when the first window opened on WARP and the
+/// app starts again with OpenGL offered. That is the plan working, on a computer without a graphics
+/// driver, not a failure: it is logged as a warning that says so. `None` for every other record.
+pub fn expected_fallback_text(target: &str, level: log::Level, text: &str) -> Option<&'static str> {
+    (target == "eframe::native::run" && level == log::Level::Error && text.contains("starting again with OpenGL offered")).then_some(
+        "Direct3D 12 found no graphics card here and drew on the processor (WARP). This is expected on a computer without a graphics driver: Lantern Fig is starting again with OpenGL offered",
+    )
+}
+
 /// The app with the same arguments as attempt `attempt`, and after a window on WARP (`warp`) with
 /// [`WARP_ENV`].
 pub fn restart_command(attempt: usize, warp: bool) -> std::io::Result<std::process::Command> {

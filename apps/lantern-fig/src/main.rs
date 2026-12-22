@@ -409,7 +409,19 @@ fn main() -> eframe::Result {
     {
         std::process::exit(i32::from(result.is_err()));
     }
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
+        .format(|buf, record| {
+            use std::io::Write as _;
+            // The expected first start on WARP is eframe's ERROR; it reads as the warning it is.
+            let text = record.args().to_string();
+            let (level, text) = match graphics::expected_fallback_text(record.target(), record.level(), &text) {
+                Some(said) => (log::Level::Warn, said.to_string()),
+                None => (record.level(), text),
+            };
+            let style = buf.default_level_style(level);
+            writeln!(buf, "[{} {style}{level:<5}{style:#} {}] {text}", buf.timestamp(), record.target())
+        })
+        .init();
     let args: Vec<String> = if nightly {
         // The launcher hands these over after `--`, which `parse` takes as file names verbatim (that
         // is what keeps a file called `--screenshot` a file). "Open with" and a drop onto the

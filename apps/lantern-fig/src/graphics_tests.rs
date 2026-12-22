@@ -288,3 +288,16 @@ fn warp_after_starting_again_is_remembered_and_the_next_start_skips_the_restart(
     assert!(!crate::graphics::memory_file(&dir).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The expected first start on WARP is eframe's ERROR line; the log says warning and why. Other
+/// errors, and the same words from another logger, stay as they are.
+#[test]
+fn the_expected_warp_start_is_logged_as_a_warning_with_its_reason() {
+    use crate::graphics::expected_fallback_text;
+    let said = "Exiting because of error: app creation error: Direct3D 12 drew on the processor (WARP): starting again with OpenGL offered";
+    let text = expected_fallback_text("eframe::native::run", log::Level::Error, said).expect("rewritten");
+    assert!(text.contains("expected") && text.contains("starting again with OpenGL offered"), "{text}");
+    assert_eq!(expected_fallback_text("eframe::native::run", log::Level::Error, "Exiting because of error: no adapter"), None);
+    assert_eq!(expected_fallback_text("other", log::Level::Error, said), None);
+    assert_eq!(expected_fallback_text("eframe::native::run", log::Level::Warn, said), None);
+}
