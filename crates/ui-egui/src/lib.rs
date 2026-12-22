@@ -1072,6 +1072,9 @@ pub struct FigApp {
     /// Off-UI-thread workers for slow control requests (`file.save` and `ui.render`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) async_control: control_async::AsyncControl,
+    /// The plugin run a worker does, and what waits behind it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plugin_jobs: plugins_ui::PluginJobs,
     /// The in-app agent's panel: its conversation, the provider settings and the worker thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub chat: chat::Chat,

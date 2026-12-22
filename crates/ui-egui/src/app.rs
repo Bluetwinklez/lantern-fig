@@ -47,6 +47,8 @@ impl FigApp {
             async_control: crate::control_async::AsyncControl::default(),
             #[cfg(not(target_arch = "wasm32"))]
             chat: crate::chat::Chat::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plugin_jobs: plugins_ui::PluginJobs::default(),
             control_waits: Default::default(),
             control_input: Vec::new(),
             frame_stats: frame_stats::FrameStats::default(),
@@ -254,7 +256,10 @@ impl FigApp {
         // A dialog that closed acts first, in the window it was opened from.
         self.poll_dialog(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
-        menus::poll_images(self);
+        {
+            menus::poll_images(self);
+            plugins_ui::poll(self);
+        }
         // Control requests run first so their results reflect this frame.
         crate::control::drain(self, &ctx);
         windows::requests(self, &ctx);

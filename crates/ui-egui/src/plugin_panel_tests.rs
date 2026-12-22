@@ -230,3 +230,24 @@ fn a_tap_on_a_button_keeps_what_was_typed_in_a_field() {
     assert_eq!(event["event"]["control"], "go");
     assert_eq!(event["values"]["size"], 33.0);
 }
+
+/// With no wait for quick plugins, a button's callback and the change after it run one after the
+/// other on workers, the window drawing meanwhile.
+#[test]
+fn callbacks_run_on_workers_in_the_order_they_were_asked_for() {
+    let mut u = Ui::new(session());
+    u.app.plugin_jobs.grace = std::time::Duration::ZERO;
+    let before = layers(&u);
+    crate::plugins_ui::set_field(&mut u.app, "org.test.panel", "accent", "#00FF00");
+    crate::plugins_ui::set_field(&mut u.app, "org.test.panel", "accent", "#0000FF");
+    crate::plugins_ui::set_field(&mut u.app, "org.test.panel", "accent", "#FF00FF");
+    assert!(crate::plugins_ui::unfinished(&u.app) <= 2, "a field's last value replaces the ones not sent yet");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while crate::plugins_ui::unfinished(&u.app) > 0 {
+        assert!(std::time::Instant::now() < deadline, "the callbacks finished");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        u.frame(vec![]);
+    }
+    assert_eq!(u.app.session.plugins.panel("org.test.panel").unwrap().values["accent"], "#FF00FF");
+    assert!((before + 1..=before + 3).contains(&layers(&u)), "each callback drew its rectangle");
+}

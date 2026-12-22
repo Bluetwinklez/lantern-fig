@@ -167,6 +167,10 @@ fn allowed(server: &Endpoint, allowed_servers: &[String]) -> bool {
 }
 
 impl LiveLink for NetLink {
+    fn for_worker(&self) -> Option<Box<dyn LiveLink>> {
+        Some(Box::new(Self::new(Arc::new(|| {}))))
+    }
+
     fn automation_join_allowed(&self, link: &str, allowed_servers: &[String]) -> bool {
         Invite::parse_join(link).is_ok_and(|(invite, _)| allowed(&invite.server, allowed_servers))
     }

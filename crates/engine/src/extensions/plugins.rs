@@ -60,6 +60,8 @@ pub struct Runtime {
     pub install_dir: Option<std::path::PathBuf>,
     /// The plugin directory listed last (Plugins ▸ Manage plugins ▸ Browse shows it).
     pub directory: Option<crate::plugin_directory::Listing>,
+    /// In the copy of a session a worker runs a plugin on: the panels closed there.
+    pub(crate) closed: Option<Vec<String>>,
     /// The installed plugins or their settings changed since the app last saved the preferences
     /// (it saves them at once, so a crash keeps them).
     pub unsaved: bool,
@@ -83,7 +85,8 @@ pub struct OpenPanel {
     label: String,
     pub panel: Panel,
     pub values: Map<String, Value>,
-    instance: Instance,
+    /// Out while a worker runs a callback in it.
+    instance: Option<Instance>,
     /// API 5: the widget whose callback opened the panel; its callbacks can redraw it.
     pub widget: Option<lantern_fig_doc::NodeId>,
 }
@@ -101,7 +104,7 @@ pub(crate) fn open_panel(
     let (command, params, label) = opener;
     let values = panel.values(&Map::new());
     close_panel(s, &m.id);
-    s.plugins.panels.push(OpenPanel { manifest: m.clone(), command: command.into(), params, label, panel, values, instance, widget });
+    s.plugins.panels.push(OpenPanel { manifest: m.clone(), command: command.into(), params, label, panel, values, instance: Some(instance), widget });
 }
 
 impl OpenPanel {
@@ -110,7 +113,30 @@ impl OpenPanel {
         if self.panel.title.is_empty() { &self.manifest.name } else { &self.panel.title }
     }
 
-    fn describe(&self) -> Value {
+    /// The panel with its module, for a worker to run the callback `params` asks for in it; this one
+    /// stays on screen meanwhile, showing the value set. `None`: the module is out already.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn lend(&mut self, params: &Value) -> Option<Self> {
+        let instance = Some(self.instance.take()?);
+        let lent = Self {
+            manifest: self.manifest.clone(),
+            command: self.command.clone(),
+            params: self.params.clone(),
+            label: self.label.clone(),
+            panel: self.panel.clone(),
+            values: self.values.clone(),
+            instance,
+            widget: self.widget,
+        };
+        if let Some(control) = string(params, "control")
+            && let Some(value) = self.panel.control(&control).filter(|c| c.is_field()).and_then(|c| c.coerce(get(params, "value")?).ok())
+        {
+            self.values.insert(control, value);
+        }
+        Some(lent)
+    }
+
+    pub(super) fn describe(&self) -> Value {
         let p = &self.panel;
         json!({"plugin": self.manifest.id, "command": self.command, "title": self.title(), "placement": p.placement, "controls": p.controls, "values": self.values})
     }
@@ -296,8 +322,8 @@ const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
 /// Files a plugin may offer per call.
 const MAX_SAVES: u32 = 1;
 /// Web requests a plugin may make per call.
-// shortcut: each request waits (the app too, 10 s at most each); run them in the background if
-// plugins need more or slower ones.
+// shortcut: each request waits, 10 s at most each (the worker's wait, except where the run stays on
+// the UI thread, see [`super::plugin_worker`]).
 const MAX_REQUESTS: u32 = 8;
 
 /// A file name a plugin suggested, cleaned up: a bare name without folders, drive letters, `..` or
@@ -761,6 +787,9 @@ fn report(s: &Session, id: &str, command: &str, out: RunOutput) -> Value {
 /// Close plugin `id`'s panel, if it has one open.
 pub(crate) fn close_panel(s: &mut Session, id: &str) {
     s.plugins.panels.retain(|o| o.manifest.id != id);
+    if let Some(closed) = &mut s.plugins.closed {
+        closed.push(id.to_string());
+    }
 }
 
 fn ui(s: &mut Session, p: &Value) -> Result<Value> {
@@ -775,6 +804,10 @@ fn ui(s: &mut Session, p: &Value) -> Result<Value> {
 /// event and every value, as one undo step.
 fn event(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "plugin.event";
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(finished) = s.read_ahead.plugin(cmd) {
+        return finished.apply(s);
+    }
     let id = string(p, "id").ok_or_else(|| bad(cmd, "`id` required (the plugin whose panel is open)"))?;
     let control = string(p, "control").ok_or_else(|| bad(cmd, "`control` required (a control's name)"))?;
     let at = s.plugins.panels.iter().position(|o| o.manifest.id == id).ok_or_else(|| bad(cmd, format!("`{id}` has no panel open")))?;
@@ -786,7 +819,11 @@ fn event(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(cmd, format!("the panel has no control `{control}`")))?;
     let field = c.is_field();
     let value = if field { c.coerce(get(p, "value").unwrap_or(&Value::Null)).map_err(|e| bad(cmd, e))? } else { Value::Null };
+    if open.instance.is_none() {
+        return Err(EngineError::Disabled(cmd.into(), format!("{} is still working: try again", open.manifest.name)));
+    }
     let mut open = s.plugins.panels.remove(at);
+    let Some(mut instance) = open.instance.take() else { return Err(bad(cmd, "no panel is open")) };
     if field {
         open.values.insert(control.clone(), value.clone());
     }
@@ -797,9 +834,10 @@ fn event(s: &mut Session, p: &Value) -> Result<Value> {
         json!({"api": open.manifest.api, "command": open.command, "params": open.params, "selection": s.selection(), "event": event, "values": open.values}),
     );
     let called = match open.widget {
-        Some(w) => crate::widgets::panel_callback(s, &open.manifest, &open.label, &mut open.instance, input, w),
-        None => call_plugin(s, &open.manifest, &open.label, &mut open.instance, &input.to_string()),
+        Some(w) => crate::widgets::panel_callback(s, &open.manifest, &open.label, &mut instance, input, w),
+        None => call_plugin(s, &open.manifest, &open.label, &mut instance, &input.to_string()),
     };
+    open.instance = Some(instance);
     let mut out = match called {
         Ok(out) => out,
         Err((e, usable)) => {
@@ -836,12 +874,20 @@ fn close(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(finished) = s.read_ahead.plugin("plugin.run") {
+        return finished.apply(s);
+    }
     let id = string(p, "id").ok_or_else(|| bad("plugin.run", "`id` required (see plugin.list)"))?;
     let command = string(p, "command");
     run(s, &id, command.as_deref(), get(p, "params").unwrap_or(&Value::Null), num(p, "fuel"))
 }
 
 fn run_last(s: &mut Session, _p: &Value) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(finished) = s.read_ahead.plugin("plugins.runLast") {
+        return finished.apply(s);
+    }
     let Some((id, command, params)) = s.plugins.last.clone() else {
         return Err(EngineError::Disabled("plugins.runLast".into(), "no plugin has run yet".into()));
     };

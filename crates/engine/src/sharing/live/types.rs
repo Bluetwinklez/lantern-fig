@@ -577,6 +577,11 @@ pub trait LiveLink: Send {
     fn web(&mut self, _url: &str) -> std::result::Result<WebPage, String> {
         Err(NO_WEB.into())
     }
+    /// A link of its own for plugin requests ([`http`](Self::http)) made on a worker thread, when this
+    /// networking can give one.
+    fn for_worker(&self) -> Option<Box<dyn LiveLink>> {
+        None
+    }
     /// A plugin's `method` request to `url` ([`NetRequest::Http`]); waits, a few seconds at most.
     /// The caller has checked both against the plugin's manifest.
     fn http(&mut self, _url: &str, _method: &str) -> std::result::Result<HttpResponse, String> {

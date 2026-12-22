@@ -74,6 +74,8 @@ mod next {
         Import(ImportDestination, Result<ImportedEdit>),
         Traced(Traced),
         Fonts(lantern_fig_text::Rescan),
+        /// A plugin command that ran on a copy of the session.
+        Plugin(Box<crate::plugin_worker::Finished>),
     }
 
     /// Work for a worker thread.
@@ -105,6 +107,17 @@ mod next {
             }
         }
 
+        /// The run of a plugin done for `command`.
+        pub(crate) fn plugin(&mut self, command: &str) -> Option<Box<crate::plugin_worker::Finished>> {
+            match self.next.take() {
+                Some(Next::Plugin(finished)) if finished.is(command) => Some(finished),
+                other => {
+                    self.next = other;
+                    None
+                }
+            }
+        }
+
         pub(crate) fn traced(&mut self) -> Option<Traced> {
             match self.next.take() {
                 Some(Next::Traced(traced)) => Some(traced),
@@ -120,7 +133,7 @@ mod next {
         /// What `command` does at length before it touches the session, to run on a worker: give
         /// the result to [`ReadAhead::set_next`], then run the command. `None`: nothing to do
         /// first (another command, a file that is open already, parameters it will refuse).
-        pub fn work_ahead(&self, command: &str, params: &Value) -> Option<Work> {
+        pub fn work_ahead(&mut self, command: &str, params: &Value) -> Option<Work> {
             match command {
                 "file.open" | "file.openRecent" => {
                     let path = string(params, "path");
@@ -150,6 +163,10 @@ mod next {
                     }))
                 }
                 "image.vectorize" => crate::cmd::image::trace_ahead(self, params).map(|work| Box::new(move || Next::Traced(work())) as Work),
+                "plugin.run" | "plugins.runLast" | "plugin.event" => {
+                    let staged = crate::plugin_worker::stage(self, command, params)?;
+                    Some(Box::new(move || Next::Plugin(Box::new(staged.run()))))
+                }
                 "text.rescanFonts" => Some(Box::new(|| Next::Fonts(lantern_fig_text::rescan_system_fonts()))),
                 _ => None,
             }

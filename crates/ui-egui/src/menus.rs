@@ -110,6 +110,7 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         }
         "help.checkForUpdates" | "app.checkForUpdates" => crate::updates_ui::check(app),
         "plugin.import" => crate::plugins_ui::import_dialog(app),
+        "plugins.runLast" => crate::plugins_ui::run_last(app),
         "file.import" => app.import_dialog(false),
         "file.placeImage" => app.import_dialog(true),
         "file.save" => app.save_in_background(),

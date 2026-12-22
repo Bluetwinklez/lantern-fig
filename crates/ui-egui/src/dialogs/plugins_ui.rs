@@ -153,14 +153,156 @@ pub(crate) fn save_file(app: &mut FigApp, data: &Value) {
 
 /// Run `plugin.run` or `plugin.event`; a text output is shown as a toast unless the plugin showed
 /// a message.
-fn run(app: &mut FigApp, cmd: &str, params: Value) {
+///
+/// The plugin runs on a worker, with the window alive meanwhile; one that is done within a moment
+/// is taken in at once. One plugin runs at a time: what is asked for meanwhile follows in turn.
+fn run(app: &mut FigApp, cmd: &'static str, params: Value) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.plugin_jobs.running.is_some() {
+        // A field changed again before its last value was sent: only the new one matters.
+        let field = |p: &Value| (p["id"].clone(), p["control"].clone());
+        app.plugin_jobs.waiting.retain(|(c, p)| !(cmd == "plugin.event" && !params["value"].is_null() && *c == cmd && field(p) == field(&params)));
+        app.plugin_jobs.waiting.push_back((cmd, params));
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(ctx) = app.ui_context.clone() {
+        let roots = lantern_fig_engine::file_access::current().or_else(|| app.automation_roots.clone());
+        let work = lantern_fig_engine::file_access::confined(roots.as_ref(), || app.session.work_ahead(cmd, &params));
+        if let Some(work) = work {
+            return start_worker(app, &ctx, cmd, params, (work, roots));
+        }
+    }
+    done(app, cmd, params);
+}
+
+/// Plugins ▸ Run last plugin.
+pub(crate) fn run_last(app: &mut FigApp) {
+    run(app, "plugins.runLast", json!({}));
+}
+
+/// The plugin a worker runs, and the runs and callbacks asked for meanwhile.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PluginJobs {
+    running: Option<PluginJob>,
+    waiting: std::collections::VecDeque<(&'static str, Value)>,
+    /// How long the window waits for a quick plugin before it goes on without it.
+    pub(crate) grace: std::time::Duration,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PluginJob {
+    cmd: &'static str,
+    params: Value,
+    result: std::sync::mpsc::Receiver<lantern_fig_engine::cmd::file::Next>,
+    /// The window it was started in, and when (app clock).
+    window: u64,
+    since: f64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for PluginJobs {
+    fn default() -> Self {
+        // (Tests that look at a plugin's effect in the same frame wait for it.)
+        let grace = std::time::Duration::from_millis(if cfg!(test) { 30_000 } else { 30 });
+        Self { running: None, waiting: Default::default(), grace }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type Work = (lantern_fig_engine::cmd::file::Work, Option<std::sync::Arc<lantern_fig_engine::file_access::Roots>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start_worker(app: &mut FigApp, ctx: &Context, cmd: &'static str, params: Value, (work, roots): Work) {
+    let result = match crate::control_async::spawn_file_job("lantern-fig-plugin", ctx, roots, work) {
+        Ok(result) => result,
+        Err(e) => return stopped(app, cmd, &params, &e.to_string()),
+    };
+    match result.recv_timeout(app.plugin_jobs.grace) {
+        Ok(next) => {
+            app.session.read_ahead.set_next(Some(next));
+            done(app, cmd, params);
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            app.plugin_jobs.running = Some(PluginJob { cmd, params, result, window: app.windows.current, since: app.now_secs() });
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => stopped(app, cmd, &params, "the plugin worker stopped"),
+    }
+}
+
+/// Take in the plugin that finished since the last frame and start what waits behind it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn poll(app: &mut FigApp) {
+    use std::sync::mpsc::TryRecvError;
+    loop {
+        let Some(job) = app.plugin_jobs.running.take() else { break };
+        if job.window != app.windows.current && app.windows.exists(job.window) {
+            app.plugin_jobs.running = Some(job);
+            return;
+        }
+        match job.result.try_recv() {
+            Ok(next) => {
+                app.session.read_ahead.set_next(Some(next));
+                done(app, job.cmd, job.params);
+            }
+            Err(TryRecvError::Empty) => {
+                app.plugin_jobs.running = Some(job);
+                return;
+            }
+            Err(TryRecvError::Disconnected) => stopped(app, job.cmd, &job.params, "the plugin worker stopped"),
+        }
+        let Some((cmd, params)) = app.plugin_jobs.waiting.pop_front() else { break };
+        run(app, cmd, params);
+    }
+}
+
+/// The run never came back: say so, and close the panel whose module went with it.
+#[cfg(not(target_arch = "wasm32"))]
+fn stopped(app: &mut FigApp, cmd: &str, params: &Value, why: &str) {
+    if cmd == "plugin.event" {
+        let _ = app.session.execute("plugin.close", &json!({"id": params["id"]}));
+    }
+    app.show_error(why.to_string());
+}
+
+/// Seconds a plugin runs before a card says so.
+#[cfg(not(target_arch = "wasm32"))]
+const RUNNING_CARD_AFTER: f64 = 0.5;
+
+/// The card while a plugin runs for longer than a moment.
+#[cfg(not(target_arch = "wasm32"))]
+fn running_card(app: &FigApp, ctx: &Context) {
+    let Some(job) = app.plugin_jobs.running.as_ref().filter(|job| job.window == app.windows.current) else { return };
+    let ran = app.now_secs() - job.since;
+    if ran < RUNNING_CARD_AFTER {
+        crate::repaint_in(ctx, RUNNING_CARD_AFTER - ran);
+        return;
+    }
+    let id = job.params["id"].as_str().or_else(|| app.session.plugins.last.as_ref().map(|l| l.0.as_str())).unwrap_or_default();
+    let name = app.session.prefs.plugins.iter().find(|p| p.manifest.id == id).map_or(id, |p| p.manifest.name.as_str());
+    window("", ctx).id(Id::unique("plugin_running")).title_bar(false).movable(false).interactable(false).fade_in(false).show(ctx, |ui| {
+        ui.label(RichText::new(trf("Running {tool}", &[("tool", &name)])).font(semibold(13.0)));
+    });
+}
+
+/// Run `cmd` (with what the worker did for it, if one did) and show what the plugin says.
+fn done(app: &mut FigApp, cmd: &str, params: Value) {
     let toast = app.ui.toast.clone();
-    let Some(out) = app.run(cmd, params) else { return };
+    let out = app.run(cmd, params);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.session.read_ahead.set_next(None);
+    let Some(out) = out else { return };
     if app.ui.toast == toast
         && let Some(text) = out["output"].as_str().filter(|t| !t.trim().is_empty())
     {
         app.toast(text.chars().take(200).collect::<String>());
     }
+}
+
+/// Test hook: how many runs are on a worker or waiting for it.
+#[cfg(test)]
+pub(crate) fn unfinished(app: &FigApp) -> usize {
+    usize::from(app.plugin_jobs.running.is_some()) + app.plugin_jobs.waiting.len()
 }
 
 /// Plugins ▸ Development ▸ Import plugin from manifest…: pick a `figcraft-plugin.json`. One that
@@ -277,6 +419,8 @@ pub fn menu(app: &mut FigApp, ui: &mut Ui, t: &Tokens) -> bool {
 
 /// The plugin windows (Manage plugins, a command's parameters, the plugins' panels).
 pub fn show(app: &mut FigApp, ctx: &Context) {
+    #[cfg(not(target_arch = "wasm32"))]
+    running_card(app, ctx);
     if app.ui.plugins_window {
         manage_window(app, ctx);
     }

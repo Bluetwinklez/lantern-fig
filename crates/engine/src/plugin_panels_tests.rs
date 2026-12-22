@@ -316,3 +316,91 @@ fn closing_or_removing_ends_the_session_and_panels_open_side_by_side() {
     ex(&mut s, "plugin.close", json!({"id": "org.test.a"}));
     assert_eq!(ui(&mut s), Value::Null);
 }
+
+/// What a worker does for `command`, on a thread of its own, while `meanwhile` happens here; then
+/// the command, as the app runs it.
+fn on_a_worker(s: &mut Session, command: &str, p: Value, meanwhile: impl FnOnce(&mut Session)) -> crate::Result<Value> {
+    let work = s.work_ahead(command, &p).expect("work for a worker");
+    let worker = std::thread::spawn(work);
+    meanwhile(s);
+    s.read_ahead.set_next(Some(worker.join().unwrap()));
+    s.execute(command, &p)
+}
+
+/// A plugin that shows a panel, then draws a rectangle on each callback, keeping how far it got.
+fn drawer(s: &mut Session, id: &str) {
+    let mut w = Wat::default();
+    let draw = json!({"x": 0, "y": 0, "width": 10, "height": 10});
+    let steps = [
+        w.show(&panel("Draw")),
+        format!("{} {}", w.call("shape.rectangle", &draw), w.set("step", "2")),
+        w.call("shape.rectangle", &draw),
+        w.call("shape.rectangle", &draw),
+    ];
+    install(s, v2(id, &["shape.rectangle"]), &w.build(&steps));
+}
+
+#[test]
+fn a_run_on_a_worker_is_one_undo_step_with_its_panel_and_settings() {
+    let mut s = Session::new();
+    drawer(&mut s, "org.test.worker");
+    let out = on_a_worker(&mut s, "plugin.run", json!({"id": "org.test.worker"}), |_| {}).unwrap();
+    assert_eq!((out["panel"]["title"].as_str(), undo_len(&s)), (Some("Draw"), 0));
+    let go = json!({"id": "org.test.worker", "control": "go"});
+    let before = layer_count(&s);
+    let out = on_a_worker(&mut s, "plugin.event", go.clone(), |s| {
+        assert_eq!(s.plugins.panels.len(), 1, "the panel stays on screen while its plugin works");
+        assert!(s.work_ahead("plugin.event", &json!({"id": "org.test.worker", "control": "go"})).is_none(), "one callback at a time");
+        assert_eq!(layer_count(s), before, "nothing is drawn before it is done");
+    })
+    .unwrap();
+    assert_eq!(out["panel"]["title"], "Draw", "the panel is kept: {out}");
+    assert_eq!((layer_count(&s), undo_len(&s)), (before + 1, 1));
+    assert_eq!(s.prefs.plugin_settings["org.test.worker"]["step"], json!(2));
+    s.undo().unwrap();
+    assert_eq!(layer_count(&s), before);
+    // The module's own memory went to the worker and back: this is its third call.
+    s.execute("plugin.event", &go).unwrap();
+    assert_eq!(layer_count(&s), before + 1);
+}
+
+#[test]
+fn an_edit_made_while_the_plugin_ran_is_kept_and_the_plugins_refused() {
+    let mut s = Session::new();
+    drawer(&mut s, "org.test.late");
+    ex(&mut s, "plugin.run", json!({"id": "org.test.late"}));
+    let go = json!({"id": "org.test.late", "control": "go"});
+    let before = layer_count(&s);
+    let refused = on_a_worker(&mut s, "plugin.event", go.clone(), |s| {
+        rect(s, 50.0);
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("changed while"), "{refused}");
+    assert_eq!(layer_count(&s), before + 1, "only the user's rectangle");
+    assert_eq!(s.plugins.panels.len(), 1, "the panel goes on");
+    on_a_worker(&mut s, "plugin.event", go.clone(), |_| {}).unwrap();
+    assert_eq!(layer_count(&s), before + 2);
+    // A panel closed meanwhile stays closed.
+    on_a_worker(&mut s, "plugin.event", go, |s| {
+        ex(s, "plugin.close", json!({"id": "org.test.late"}));
+    })
+    .unwrap();
+    assert!(s.plugins.panels.is_empty());
+}
+
+#[test]
+fn permissions_hold_on_a_worker_and_a_failed_run_changes_nothing() {
+    let mut s = Session::new();
+    let mut w = Wat::default();
+    let steps = [format!(
+        "{} {}",
+        w.call("shape.rectangle", &json!({"x": 0, "y": 0, "width": 10, "height": 10})),
+        w.call("shape.ellipse", &json!({"x": 0, "y": 0, "width": 10, "height": 10}))
+    )];
+    install(&mut s, v2("org.test.greedy", &["shape.rectangle"]), &w.build(&steps));
+    let before = layer_count(&s);
+    assert!(on_a_worker(&mut s, "plugin.run", json!({"id": "org.test.greedy"}), |_| {}).is_err(), "it asked only for rectangles");
+    assert_eq!((layer_count(&s), undo_len(&s)), (before, 0));
+    assert!(s.work_ahead("plugin.run", &json!({"id": "org.test.missing"})).is_none());
+}

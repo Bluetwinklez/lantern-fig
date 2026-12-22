@@ -83,6 +83,8 @@ pub use dev::responsive;
 pub use dev::tailwind;
 pub use dev::visual_compare;
 pub use extensions::plugin_directory;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use extensions::plugin_worker;
 pub use extensions::plugins;
 pub use extensions::widgets;
 pub use selection::rename;
