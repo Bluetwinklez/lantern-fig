@@ -223,6 +223,55 @@ fn no_panel_or_dialog_has_an_unnamed_control() {
     assert!(missing.is_empty(), "{} controls have no name:\n{}", missing.len(), missing.join("\n"));
 }
 
+/// The canvas's layers as a screen reader gets them: `name (type) [selected]`, indented by depth.
+fn canvas_tree(u: &mut Ui) -> Vec<String> {
+    u.ctx.enable_accesskit();
+    u.frame(vec![]);
+    let nodes = u.frame_output(vec![]).platform_output.accesskit_update.expect("an AccessKit update").nodes;
+    let of = |id: egui::accesskit::NodeId| nodes.iter().find(|(i, _)| *i == id).map(|(_, n)| n);
+    let canvas = nodes.iter().find(|(_, n)| n.label() == Some("Canvas")).map(|(_, n)| n).expect("the canvas");
+    let mut out = Vec::new();
+    let mut left: Vec<_> = canvas.children().iter().rev().map(|c| (*c, 0)).collect();
+    while let Some((id, depth)) = left.pop() {
+        let Some(n) = of(id).filter(|n| n.role() == Role::GraphicsObject) else { continue };
+        let selected = if n.is_selected() == Some(true) { " [selected]" } else { "" };
+        out.push(format!("{}{} ({}){selected}", "  ".repeat(depth), n.label().unwrap_or_default(), n.description().unwrap_or_default()));
+        left.extend(n.children().iter().rev().map(|c| (*c, depth + 1)));
+    }
+    out
+}
+
+#[test]
+fn the_canvas_holds_a_node_for_each_layer_in_view_and_activating_one_selects_it() {
+    let mut s = Session::new();
+    let mut run = |command: &str, params: serde_json::Value| s.execute(command, &params).unwrap();
+    let card = id(run("frame.create", json!({"x": 0, "y": 0, "width": 300, "height": 200, "name": "Card"})));
+    let photo = id(run("shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30, "parent": card})));
+    let words = id(run("text.create", json!({"x": 10, "y": 60, "text": "Words", "parent": card})));
+    let hidden = id(run("shape.rectangle", json!({"x": 100, "y": 10, "width": 40, "height": 30, "parent": card})));
+    let away = id(run("shape.rectangle", json!({"x": 90000, "y": 0, "width": 40, "height": 30})));
+    for (layer, name) in [(card, "Card"), (photo, "Photo"), (words, "Title"), (hidden, "Hidden"), (away, "Away")] {
+        run("object.rename", json!({"ids": [layer], "name": name}));
+    }
+    run("node.set", json!({"ids": [hidden], "props": {"visible": false}}));
+    run("select.set", json!({"ids": [photo]}));
+    let mut u = Ui::new(s);
+    u.app.run("view.set", json!({"cx": 150, "cy": 100, "zoom": 1}));
+    assert_eq!(canvas_tree(&mut u), ["Card (Frame)", "  Title (Text)", "  Photo (Rectangle) [selected]"], "in view, front to back");
+
+    // A screen reader's "activate" on the text's node.
+    let canvas = crate::a11y::canvas_id(&u.ctx).unwrap();
+    let node = crate::canvas::layer_nodes::id_of(canvas, words).accesskit_id();
+    let request = egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::Click,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        target_node: node,
+        data: None,
+    };
+    u.frame(vec![Event::AccessKitActionRequest(request)]);
+    assert_eq!(u.app.session.selection(), vec![words]);
+}
+
 #[test]
 fn f6_cycles_the_regions_and_lands_on_the_active_tool_and_the_selected_row() {
     let (mut u, ..) = setup();

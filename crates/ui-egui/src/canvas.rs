@@ -19,6 +19,7 @@ mod autopan;
 mod background;
 mod builder;
 mod drag_sprite;
+pub(crate) mod layer_nodes;
 pub(crate) mod input;
 pub(crate) use input::release_fields_for_press;
 mod outline;
@@ -468,6 +469,7 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
     }
     let key_box = app.ui.key_box;
     crate::a11y::canvas(&mut app.ui.nav, &resp, || key_box.map_or_else(|| describe(&app.session), describe_box));
+    layer_nodes::show(app, &ctx, resp.id);
     if let Ok(ds) = app.session.ds_mut() {
         let resized = (ds.view.vw - f64::from(rect.width())).abs() > 0.5 || (ds.view.vh - f64::from(rect.height())).abs() > 0.5;
         // The first sizing after opening re-fits.
