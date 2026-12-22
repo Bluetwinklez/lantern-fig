@@ -57,6 +57,17 @@ fn reduce_motion_is_a_preference_that_persists() {
 }
 
 #[test]
+fn high_contrast_is_a_preference_that_persists() {
+    let mut s = Session::new();
+    assert!(!s.prefs.high_contrast);
+    assert_eq!(s.execute("pref.highContrast", &json!({})).unwrap()["on"], true);
+    assert_eq!(serde_json::to_value(&s.prefs).unwrap()["high_contrast"], true);
+    assert_eq!(s.execute("pref.highContrast", &json!({"on": false})).unwrap()["on"], false);
+    let old: crate::Prefs = serde_json::from_value(json!({"theme": "dark"})).unwrap();
+    assert!(!old.high_contrast);
+}
+
+#[test]
 fn interface_size_is_relative_to_the_system_and_persists() {
     let mut s = Session::new();
     assert_eq!(s.prefs.ui_scale, 1.0, "the system's own size by default");

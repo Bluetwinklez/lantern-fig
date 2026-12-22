@@ -561,6 +561,7 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, p| pref(s, p, |x| &mut x.wheel_steps_fields)
         ),
         spec!("pref.reduceMotion", "Reduce motion", "{on?}", false, |s, p| pref(s, p, |x| &mut x.reduce_motion)),
+        spec!("pref.highContrast", "High contrast", "{on?}", false, |s, p| pref(s, p, |x| &mut x.high_contrast)),
         spec!(
             "pref.uiScale",
             "Interface size",

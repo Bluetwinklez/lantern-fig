@@ -129,7 +129,7 @@ const UNAVAILABLE: &[&str] = &[
     "libraries.open", "libraries.publish", "library.check", "library.publish", "library.publishToServer", "plugin.close",
     "plugin.directory.install", "plugin.directory.list", "plugin.directory.publish", "plugin.directory.unpublish",
     "plugin.event", "plugin.import", "plugin.list", "plugin.remove", "plugin.run", "plugin.ui", "plugins.manage",
-    "plugins.runLast", "pref.agents", "pref.autoSave", "pref.autoUpdateCheck", "pref.highlightHover", "pref.invertZoom",
+    "plugins.runLast", "pref.agents", "pref.autoSave", "pref.autoUpdateCheck", "pref.highContrast", "pref.highlightHover", "pref.invertZoom",
     "pref.keepTool", "pref.language", "pref.liveDrag", "pref.nudge", "pref.numberKeysOpacity", "pref.publishServer",
     "pref.reduceMotion", "pref.renameDuplicates", "pref.scrollWheelZoom", "pref.shortcut", "pref.shortcutsReset",
     "pref.showDimensions", "pref.startOnHome", "pref.uiScale", "pref.uiScaleDown", "pref.uiScaleReset", "pref.uiScaleUp",

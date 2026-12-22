@@ -12,6 +12,13 @@
 name = "Türkçe"
 
 [ui]
+"High contrast" = "Yüksek karşıtlık"
+"Big nudge" = "Büyük itme"
+"Small nudge" = "Küçük itme"
+"Compare before and after" = "Önce ve sonrayı karşılaştır"
+"Current time" = "Geçerli zaman"
+"Gradient stop" = "Gradyan durağı"
+"Saturation and brightness" = "Doygunluk ve parlaklık"
 "% of all commits" = "Tüm commit'lerin %'si"
 "(no longer published)" = "(artık yayımlanmıyor)"
 "({n} warnings: some entries were skipped)" = { other = "({n} uyarı: bazı girdiler atlandı)" }
@@ -2440,6 +2447,7 @@ name = "Türkçe"
 "pref.scrollWheelZoom" = "Kaydırma tekerleğiyle yakınlaştırma"
 "pref.publishServer" = "Çevrimiçi paylaşım sunucusu"
 "pref.reduceMotion" = "Hareketi azalt"
+"pref.highContrast" = "Yüksek karşıtlık"
 "pref.renameDuplicates" = "Çoğaltılan katmanları yeniden adlandır"
 "pref.showDimensions" = "Nesnelerde boyutları göster"
 "pref.userName" = "Adınız"

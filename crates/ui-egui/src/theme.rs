@@ -197,6 +197,79 @@ impl Tokens {
         }
     }
 
+    /// The interface's tokens: the dark or light theme, in high contrast when asked for.
+    pub fn of(dark: bool, high_contrast: bool) -> Self {
+        match (dark, high_contrast) {
+            (false, false) => Self::light(),
+            (true, false) => Self::dark(),
+            (false, true) => Self::light_high_contrast(),
+            (true, true) => Self::dark_high_contrast(),
+        }
+    }
+
+    /// The light theme with text at 7:1 or more (WCAG AAA) on the panels and every row, and borders
+    /// that stand out.
+    fn light_high_contrast() -> Self {
+        let ink = Color32::BLACK;
+        Self {
+            canvas: Color32::from_rgb(0xE6, 0xE6, 0xE6),
+            border: Color32::from_rgb(0x59, 0x59, 0x59),
+            border_strong: ink,
+            text: ink,
+            text_secondary: Color32::from_rgb(0x26, 0x26, 0x26),
+            text_tertiary: Color32::from_rgb(0x40, 0x40, 0x40),
+            icon: ink,
+            icon_secondary: Color32::from_rgb(0x26, 0x26, 0x26),
+            hover: Color32::from_rgb(0xE6, 0xE6, 0xE6),
+            pressed: Color32::from_rgb(0xD0, 0xD0, 0xD0),
+            field: Color32::from_rgb(0xF0, 0xF0, 0xF0),
+            field_hover_border: ink,
+            accent_text: Color32::from_rgb(0x00, 0x45, 0x2F),
+            selected_row: Color32::from_rgb(0xC2, 0xF5, 0xE2),
+            selected_row_child: Color32::from_rgb(0xDC, 0xFA, 0xEF),
+            component: Color32::from_rgb(0x4B, 0x0F, 0xA3),
+            component_row: Color32::from_rgb(0xE8, 0xDB, 0xFF),
+            component_row_child: Color32::from_rgb(0xF2, 0xEA, 0xFF),
+            danger: Color32::from_rgb(0x8A, 0x15, 0x00),
+            tab_bar: Color32::from_rgb(0xD0, 0xD0, 0xD0),
+            menu: ink,
+            menu_dim: Color32::from_rgb(0xD0, 0xD0, 0xD0),
+            focus: ink,
+            ..Self::light()
+        }
+    }
+
+    /// The dark theme likewise, on black.
+    fn dark_high_contrast() -> Self {
+        let ink = Color32::WHITE;
+        Self {
+            bg: Color32::BLACK,
+            panel: Color32::BLACK,
+            border: Color32::from_rgb(0xA6, 0xA6, 0xA6),
+            border_strong: ink,
+            text_secondary: Color32::from_rgb(0xE6, 0xE6, 0xE6),
+            text_tertiary: Color32::from_rgb(0xCC, 0xCC, 0xCC),
+            icon: ink,
+            icon_secondary: Color32::from_rgb(0xE6, 0xE6, 0xE6),
+            hover: Color32::from_rgb(0x2E, 0x2E, 0x2E),
+            pressed: Color32::from_rgb(0x3D, 0x3D, 0x3D),
+            field: Color32::from_rgb(0x1F, 0x1F, 0x1F),
+            field_hover_border: ink,
+            accent_text: Color32::from_rgb(0x7D, 0xF5, 0xCB),
+            selected_row: Color32::from_rgb(0x0A, 0x42, 0x32),
+            selected_row_child: Color32::from_rgb(0x07, 0x30, 0x1F),
+            component: Color32::from_rgb(0xE9, 0xB8, 0xFF),
+            component_row: Color32::from_rgb(0x2F, 0x1A, 0x47),
+            component_row_child: Color32::from_rgb(0x24, 0x13, 0x36),
+            danger: Color32::from_rgb(0xFF, 0xA6, 0x92),
+            tab_active: Color32::from_rgb(0x3D, 0x3D, 0x3D),
+            menu: Color32::BLACK,
+            menu_dim: Color32::from_rgb(0xD0, 0xD0, 0xD0),
+            focus: ink,
+            ..Self::dark()
+        }
+    }
+
     pub fn get(ctx: &Context) -> Tokens {
         ctx.data(|d| d.get_temp::<Tokens>(tokens_id())).unwrap_or_else(Tokens::light)
     }
@@ -591,6 +664,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn high_contrast_text_reaches_seven_to_one_on_every_row_and_borders_show() {
+        for dark in [false, true] {
+            let t = Tokens::of(dark, true);
+            assert_eq!(t.dark, dark);
+            let rows = [t.panel, t.bg, t.field, t.hover, t.selected_row, t.selected_row_child, t.component_row, t.component_row_child];
+            for (what, ink) in [("text", t.text), ("secondary", t.text_secondary), ("dim", t.text_tertiary), ("accent", t.accent_text)] {
+                for bg in rows {
+                    let ratio = c(ink).contrast(c(bg));
+                    assert!(ratio >= 7.0, "dark {dark}: {what} on {bg:?} is {ratio:.2}:1");
+                }
+            }
+            for (what, ink) in [("component", t.component), ("danger", t.danger), ("icon", t.icon_secondary)] {
+                assert!(c(ink).contrast(c(t.panel)) >= 7.0, "dark {dark}: {what} on the panel");
+            }
+            for (what, line) in [("border", t.border), ("strong border", t.border_strong), ("focus ring", t.focus)] {
+                assert!(c(line).contrast(c(t.panel)) >= 4.5, "dark {dark}: {what} on the panel");
+            }
+            assert_ne!(t, Tokens::of(dark, false));
+        }
+    }
 
     #[test]
     fn system_faces_are_read_on_a_worker_and_installed_when_they_arrive() {

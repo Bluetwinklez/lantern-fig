@@ -162,7 +162,7 @@ impl FigApp {
         self.ui.dark = dark;
         // New files take the theme's page colour (existing pages keep theirs).
         self.session.set_ui_dark(dark);
-        theme::apply_with(ctx, if dark { theme::Tokens::dark() } else { theme::Tokens::light() }, self.reduce_motion());
+        theme::apply_with(ctx, theme::Tokens::of(dark, self.session.prefs.high_contrast), self.reduce_motion());
     }
 
     /// Draw the whole UI: the main window (the other windows draw themselves).
