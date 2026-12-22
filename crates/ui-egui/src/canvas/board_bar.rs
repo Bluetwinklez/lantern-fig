@@ -767,7 +767,7 @@ pub(crate) fn grid_settings(app: &mut FigApp, ui: &mut Ui) {
             }
             ui.label(tr("Contrast"));
             let (lo, hi) = lantern_fig_engine::board_grid::CONTRAST;
-            if ui.add(egui::Slider::new(&mut contrast, lo..=hi).max_decimals(2)).changed() {
+            if crate::a11y::named(ui.add(egui::Slider::new(&mut contrast, lo..=hi).max_decimals(2)), tr("Contrast")).changed() {
                 set = Some(json!({"contrast": contrast}));
             }
         });

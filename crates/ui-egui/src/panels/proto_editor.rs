@@ -511,7 +511,7 @@ fn builder_row(app: &mut FigApp, ui: &mut Ui, cx: &Cx, slot: &Slot, b: usize, s:
             Rhs::Variable(other) => {
                 let (rect, _) = ui.allocate_exact_size(vec2(side, FIELD_H), Sense::hover());
                 let name = vars.get_by_id(other).map_or(tr("Missing variable"), |v| v.name.as_str());
-                match widgets::bound_field(ui, slot.id("proto_cond_rhs_var").with(b), Lead::None, rect, name) {
+                match widgets::bound_field(ui, slot.id("proto_cond_rhs_var").with(b), Lead::Named(tr("Value")), rect, name) {
                     Some(BindEvent::Open(at)) => crate::variable_ui::open_proto(ui, VarSlot { slot: slot.clone(), part: VarPart::Rhs(b) }, kind, at),
                     Some(BindEvent::Detach) => {
                         let v = var.map_or(VariableValue::Boolean(true), |v| start_value(vars, v));
@@ -536,7 +536,7 @@ fn builder_row(app: &mut FigApp, ui: &mut Ui, cx: &Cx, slot: &Slot, b: usize, s:
 /// new value when edited.
 fn literal_field(ui: &mut Ui, id: Id, cur: &VariableValue, w: f32) -> Option<VariableValue> {
     match cur {
-        VariableValue::Number(n) => match widgets::number_field(ui, id, Lead::None, Some(*n), "", w, 1.0) {
+        VariableValue::Number(n) => match widgets::number_field(ui, id, Lead::Named(tr("Value")), Some(*n), "", w, 1.0) {
             Some(FieldEdit::Set(x) | FieldEdit::Scrub(x, true)) if x.is_finite() && x != *n => Some(VariableValue::Number(x)),
             _ => None,
         },
@@ -557,7 +557,7 @@ fn literal_field(ui: &mut Ui, id: Id, cur: &VariableValue, w: f32) -> Option<Var
             let swatch = 16.0;
             widgets::swatch(ui, &lantern_fig_color::Paint::solid(*c), swatch);
             let hex = c.to_hex();
-            widgets::text_field(ui, id, &hex, (w - swatch - 8.0).max(32.0), "")
+            widgets::text_field(ui, id, &hex, (w - swatch - 8.0).max(32.0), tr("Color"))
                 .and_then(|h| lantern_fig_color::Color::from_hex_or_name(&h))
                 .filter(|n| n.to_hex() != hex)
                 .map(VariableValue::Color)

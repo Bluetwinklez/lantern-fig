@@ -70,10 +70,14 @@ fn setup() -> (Ui, NodeId, NodeId) {
 
 /// The nodes of the AccessKit tree a screen reader would get now.
 fn tree(u: &mut Ui) -> Vec<Node> {
+    tree_with_ids(u).into_iter().map(|(_, n)| n).collect()
+}
+
+fn tree_with_ids(u: &mut Ui) -> Vec<(egui::accesskit::NodeId, Node)> {
     u.ctx.enable_accesskit();
     u.frame(vec![]);
     let out = u.frame_output(vec![]);
-    out.platform_output.accesskit_update.expect("an AccessKit update").nodes.into_iter().map(|(_, n)| n).collect()
+    out.platform_output.accesskit_update.expect("an AccessKit update").nodes
 }
 
 fn find<'a>(nodes: &'a [Node], role: Role, label: &str) -> &'a Node {
@@ -117,11 +121,17 @@ fn the_screen_reader_tree_names_tools_layers_fields_tabs_and_the_canvas() {
 
 /// The controls in `nodes` the keyboard or a click reaches that a screen reader would announce
 /// without a name, each with where it is.
-fn unnamed(state: &str, nodes: &[Node]) -> Vec<String> {
+fn unnamed(state: &str, u: &mut Ui) -> Vec<String> {
     use egui::accesskit::Action;
+    let nodes = tree_with_ids(u);
+    // The framework's own title bars fold their window on a double-click; the button in them does
+    // the same and has a name.
+    let title_bars: Vec<_> = u.ctx.memory(|m| m.layer_ids().map(|l| l.id.with("__title_click").accesskit_id()).collect());
     let said = |s: Option<&str>| s.is_some_and(|s| !s.trim().is_empty());
     nodes
         .iter()
+        .filter(|(id, _)| !title_bars.contains(id))
+        .map(|(_, n)| n)
         .filter(|n| n.supports_action(Action::Focus) && !matches!(n.role(), Role::Window | Role::TextRun))
         // A dropdown without a label goes by what it shows, clickable text by itself.
         .filter(|n| !(said(n.label()) || said(n.placeholder()) || !n.labelled_by().is_empty()))
@@ -168,7 +178,7 @@ fn no_panel_or_dialog_has_an_unnamed_control() {
         for tab in [crate::RightTab::Design, crate::RightTab::Prototype, crate::RightTab::Inspect] {
             on(&mut u, &ids);
             u.app.ui.right_tab = tab;
-            missing.extend(unnamed(&format!("{tab:?} with {what} selected"), &tree(&mut u)));
+            missing.extend(unnamed(&format!("{tab:?} with {what} selected"), &mut u));
         }
     }
     let states: [(&str, Open); 22] = [
@@ -218,7 +228,7 @@ fn no_panel_or_dialog_has_an_unnamed_control() {
         for _ in 0..3 {
             u.frame(vec![]);
         }
-        missing.extend(unnamed(state, &tree(&mut u)));
+        missing.extend(unnamed(state, &mut u));
     }
     assert!(missing.is_empty(), "{} controls have no name:\n{}", missing.len(), missing.join("\n"));
 }

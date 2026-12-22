@@ -1237,7 +1237,8 @@ pub fn section_header_resp(ui: &mut Ui, title: &str, buttons: &[(Icon, &str)], d
     let t = Tokens::get(ui.ctx());
     let rtl = rtl(ui);
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
+    // Not a stop for the keyboard: its `+` button does the same.
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::CLICK);
     // Only an empty section's header acts as its `+` button; elsewhere it is a right-click target
     // alone, so it keeps the normal cursor.
     if resp.hovered() && !dim {

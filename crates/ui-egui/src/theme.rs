@@ -696,10 +696,11 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "the faces were read");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let brand = ui.painter().layout_no_wrap("Lantern Fig".into(), brand(20.0), Color32::WHITE);
             assert!(brand.size().x > 0.0, "the interface's own families are defined with them");
         });
+        out.textures_delta.clear();
     }
 
     #[test]

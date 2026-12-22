@@ -49,7 +49,7 @@ fn pick(u: &mut Ui, shown: &str, value: &str) {
     let nodes = tree(u);
     let item = nodes
         .iter()
-        .find(|n| n.label() == Some(value) && !matches!(n.role(), Role::ComboBox | Role::TextInput) && n.bounds().is_some())
+        .find(|n| n.label() == Some(value) && !matches!(n.role(), Role::ComboBox | Role::TextInput | Role::GraphicsObject) && n.bounds().is_some())
         .unwrap_or_else(|| panic!("{value} in the menu"));
     click(u, centre(item));
 }

@@ -496,7 +496,7 @@ fn settings(app: &mut FigApp, ui: &mut Ui, doc: &Document, page: NodeId) {
     widgets::sublabels(ui, tr("Background"), None);
     row(ui, 32.0, |ui| {
         widgets::swatch(ui, &Paint::solid(bg), 16.0);
-        if let Some(h) = widgets::text_field(ui, Id::unique("proto_bg"), &bg.to_hex(), 96.0, "")
+        if let Some(h) = widgets::text_field(ui, Id::unique("proto_bg"), &bg.to_hex(), 96.0, tr("Background"))
             && let Some(c) = lantern_fig_color::Color::from_hex_or_name(&h)
         {
             app.run("proto.settings", json!({"background": c.to_css_hex()}));
@@ -759,7 +759,7 @@ fn trigger_rows(app: &mut FigApp, ui: &mut Ui, node: NodeId, k: usize, it: &Inte
                 widgets::label(ui, tr("Delay"), t.text_secondary);
                 let id = Id::unique(("proto_mouse_delay", node, k));
                 if let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, true)) =
-                    widgets::number_field(ui, id, Lead::None, Some(f64::from(it.delay_ms)), "ms", 96.0, 10.0)
+                    widgets::number_field(ui, id, Lead::Named(tr("Delay")), Some(f64::from(it.delay_ms)), "ms", 96.0, 10.0)
                     && v.is_finite()
                 {
                     patch(app, node, k, json!({"delayMs": v.clamp(0.0, 600_000.0).round()}));
@@ -770,7 +770,7 @@ fn trigger_rows(app: &mut FigApp, ui: &mut Ui, node: NodeId, k: usize, it: &Inte
             row(ui, 32.0, |ui| {
                 widgets::label(ui, tr("Delay"), t.text_secondary);
                 if let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, true)) =
-                    widgets::number_field(ui, Id::unique(("proto_delay", node, k)), Lead::None, Some(f64::from(*ms)), "ms", 96.0, 10.0)
+                    widgets::number_field(ui, Id::unique(("proto_delay", node, k)), Lead::Named(tr("Delay")), Some(f64::from(*ms)), "ms", 96.0, 10.0)
                     && v.is_finite()
                 {
                     patch(app, node, k, json!({"trigger": {"type": "afterDelay", "ms": v.clamp(0.0, 600_000.0).round() as u32}}));
@@ -1058,14 +1058,14 @@ pub(crate) fn action_fields(app: &mut FigApp, ui: &mut Ui, doc: &Document, page:
             if let Some(bg) = background {
                 row(ui, 32.0, |ui| {
                     widgets::swatch(ui, &Paint::solid(bg), 16.0);
-                    if let Some(h) = widgets::text_field(ui, slot.id("proto_ovbg"), &bg.to_hex(), 96.0, "")
+                    if let Some(h) = widgets::text_field(ui, slot.id("proto_ovbg"), &bg.to_hex(), 96.0, tr("Background"))
                         && let Some(c) = lantern_fig_color::Color::from_hex_or_name(&h)
                     {
                         set_action(app, slot, Action::OpenOverlay { dest, position, close_on_outside, background: Some(c), offset, anchor });
                     }
                     let alpha = (bg.a * 100.0).round();
                     if let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, true)) =
-                        widgets::number_field(ui, slot.id("proto_ovbg_a"), Lead::None, Some(f64::from(alpha)), "%", 64.0, 1.0)
+                        widgets::number_field(ui, slot.id("proto_ovbg_a"), Lead::Named(tr("Opacity")), Some(f64::from(alpha)), "%", 64.0, 1.0)
                         && v.is_finite()
                     {
                         let a = v.clamp(0.0, 100.0) as f32 / 100.0;

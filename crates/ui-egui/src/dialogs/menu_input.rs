@@ -37,7 +37,7 @@ pub(super) fn menu_input_dialog(app: &mut FigApp, ctx: &Context) {
                 ui.horizontal(|ui| {
                     let id = egui::Id::unique("menu_input_offset");
                     if let Some(crate::widgets::FieldEdit::Set(v) | crate::widgets::FieldEdit::Scrub(v, _)) =
-                        crate::widgets::number_field(ui, id, crate::widgets::Lead::None, Some(*offset), "", 120.0, 1.0)
+                        crate::widgets::number_field(ui, id, crate::widgets::Lead::Named(tr("Offset")), Some(*offset), "", 120.0, 1.0)
                     {
                         *offset = v.clamp(-100_000.0, 100_000.0);
                     }

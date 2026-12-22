@@ -1331,7 +1331,7 @@ fn value_cell(app: &mut FigApp, ui: &mut Ui, view: &View, v: &Variable, coll: &C
         }
         VariableValue::Number(x) => {
             let mut child = ui.new_child(UiBuilder::new().max_rect(body));
-            match widgets::number_field(&mut child, id.with("num"), Lead::None, Some(*x), "", body.width(), 1.0) {
+            match widgets::number_field(&mut child, id.with("num"), Lead::Named(&v.name), Some(*x), "", body.width(), 1.0) {
                 Some(FieldEdit::Set(n)) => set(app, v, mode, json!(n)),
                 Some(FieldEdit::Scrub(n, done)) => {
                     crate::typography::live(app, "Edit variable", "variable.set", json!({"variable": v.id, "mode": mode, "value": n}), done)
@@ -1341,7 +1341,7 @@ fn value_cell(app: &mut FigApp, ui: &mut Ui, view: &View, v: &Variable, coll: &C
         }
         VariableValue::String(s) => {
             let mut child = ui.new_child(UiBuilder::new().max_rect(body));
-            if let Some(n) = widgets::text_field(&mut child, id.with("str"), s, body.width(), "") {
+            if let Some(n) = widgets::text_field(&mut child, id.with("str"), s, body.width(), tr("Value")) {
                 set(app, v, mode, json!(n));
             }
         }
@@ -1447,7 +1447,7 @@ fn details(app: &mut FigApp, ctx: &Context, vars: &Variables, st: &mut Editor) {
         .show(ctx, |ui| {
             ui.set_width(260.0);
             widgets::label(ui, tr("Name"), t.text_secondary);
-            if let Some(n) = widgets::text_field(ui, Id::unique(("var_detail_name", &v.id)), &v.name, 260.0, "") {
+            if let Some(n) = widgets::text_field(ui, Id::unique(("var_detail_name", &v.id)), &v.name, 260.0, tr("Name")) {
                 app.run("variable.update", json!({"variable": v.id, "name": n}));
             }
             ui.add_space(6.0);

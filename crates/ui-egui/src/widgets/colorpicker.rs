@@ -427,7 +427,7 @@ fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
         // `decimals` places shown; `step` is what a scrub or arrow moves by.
         let num = |ui: &mut Ui, id: &str, v: f64, w: f32, decimals: i32, step: f64| {
             let p = 10f64.powi(decimals);
-            match widgets::number_field(ui, Id::unique(("cp_f", id)), widgets::Lead::None, Some((v * p).round() / p), "", w, step) {
+            match widgets::number_field(ui, Id::unique(("cp_f", id)), widgets::Lead::Named(id), Some((v * p).round() / p), "", w, step) {
                 Some(widgets::FieldEdit::Set(x)) => Some((x, true)),
                 Some(widgets::FieldEdit::Scrub(x, end)) => Some((x, end)),
                 None => None,
@@ -488,14 +488,14 @@ fn model_fields(ui: &mut Ui, c: Color) -> Option<(Color, bool)> {
                 }
             }
             _ => {
-                if let Some(h) = widgets::text_field(ui, Id::unique("cp_hex"), &c.to_hex(), 101.0, "") {
+                if let Some(h) = widgets::text_field(ui, Id::unique("cp_hex"), &c.to_hex(), 101.0, tr("Color")) {
                     out = Color::from_hex_or_name(&h).map(|h| h.with_alpha(if h.a < 1.0 { h.a } else { c.a }));
                 }
             }
         }
         if MODELS.get(model) != Some(&"CSS") {
             let alpha = Some((f64::from(out.unwrap_or(c).a) * 100.0).round());
-            let edit = match widgets::number_field(ui, Id::unique("cp_a"), widgets::Lead::None, alpha, "%", if wide { 40.0 } else { 44.0 }, 1.0) {
+            let edit = match widgets::number_field(ui, Id::unique("cp_a"), widgets::Lead::Named(tr("Opacity")), alpha, "%", if wide { 40.0 } else { 44.0 }, 1.0) {
                 Some(widgets::FieldEdit::Set(v)) => Some((v, true)),
                 Some(widgets::FieldEdit::Scrub(v, end)) => Some((v, end)),
                 None => None,
@@ -965,7 +965,7 @@ fn image_controls(app: &mut FigApp, ui: &mut Ui, target: &PickerTarget, paint: &
             let (lr, _) = ui.allocate_exact_size(vec2(72.0, 18.0), Sense::hover());
             ui.painter().text(lr.left_center(), Align2::LEFT_CENTER, tr(label), regular(11.0), t.text);
             let mut v = val;
-            let r = ui.add(egui::Slider::new(&mut v, -1.0..=1.0).show_value(false));
+            let r = crate::a11y::named(ui.add(egui::Slider::new(&mut v, -1.0..=1.0).show_value(false)), tr(label));
             if r.changed() {
                 let f = &mut img.filters;
                 match label {

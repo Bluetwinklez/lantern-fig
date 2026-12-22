@@ -136,7 +136,7 @@ fn custom_field(ui: &mut Ui, r: &mut Row, end: End, axis: Option<bool>) -> bool 
     let (lead, current, width) = match axis {
         Some(true) => (Lead::Text("X"), v.x, half),
         Some(false) => (Lead::Text("Y"), v.y, half),
-        None => (Lead::None, v.x, ui.available_width()),
+        None => (Lead::Named(tr("Value")), v.x, ui.available_width()),
     };
     let id = ui.scope_id().with(("clip_custom", end == End::To, axis));
     let Some(e) = widgets::number_field_mixed(ui, id, lead, Some((current * f as f64 * 100.0).round() / 100.0), suffix, width, 1.0) else {
@@ -207,7 +207,7 @@ fn amount_row(ui: &mut Ui, t: &Tokens, r: &mut Row) -> bool {
         let (f, suffix) = amount_unit(orig.kind);
         let id = ui.scope_id().with("clip_amount");
         let current = Some((orig.amount as f64 * f as f64 * 100.0).round() / 100.0);
-        if let Some(e) = widgets::number_field_mixed(ui, id, Lead::None, current, suffix, ui.available_width(), 1.0)
+        if let Some(e) = widgets::number_field_mixed(ui, id, Lead::Named(tr(amount_label(orig.kind))), current, suffix, ui.available_width(), 1.0)
             && let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, _)) = e.settled()
         {
             r.new.amount = (v / f as f64) as f32;
@@ -223,7 +223,7 @@ fn timing_rows(ui: &mut Ui, t: &Tokens, r: &mut Row) -> bool {
     let mut changed = false;
     field(ui, t, tr("Delay"), |ui| {
         let id = ui.scope_id().with("clip_delay");
-        if let Some(e) = widgets::number_field_mixed(ui, id, Lead::None, Some(orig.delay_ms as f64), "ms", ui.available_width(), 1.0)
+        if let Some(e) = widgets::number_field_mixed(ui, id, Lead::Named(tr("Delay")), Some(orig.delay_ms as f64), "ms", ui.available_width(), 1.0)
             && let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, _)) = e.settled()
         {
             r.new.delay_ms = v.max(0.0) as u32;
@@ -232,7 +232,7 @@ fn timing_rows(ui: &mut Ui, t: &Tokens, r: &mut Row) -> bool {
     });
     field(ui, t, tr("Duration"), |ui| {
         let id = ui.scope_id().with("clip_duration");
-        if let Some(e) = widgets::number_field_mixed(ui, id, Lead::None, Some(orig.duration_ms as f64), "ms", ui.available_width(), 1.0)
+        if let Some(e) = widgets::number_field_mixed(ui, id, Lead::Named(tr("Duration")), Some(orig.duration_ms as f64), "ms", ui.available_width(), 1.0)
             && let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, _)) = e.settled()
         {
             r.new.duration_ms = v.max(1.0) as u32;

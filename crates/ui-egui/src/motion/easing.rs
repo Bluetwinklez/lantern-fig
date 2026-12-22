@@ -176,7 +176,7 @@ pub(crate) fn editor(ui: &mut Ui, rect: Rect, salt: &str, label_x: f32, ease: Ea
         if let Some(edit) = widgets::number_field_mixed(
             &mut child,
             ui.scope_id().with(("ease_elasticity", salt)),
-            Lead::None,
+            Lead::Named(tr("Elasticity")),
             Some((el as f64 * 100.0).round() / 100.0),
             "",
             fr.width(),
@@ -213,7 +213,7 @@ pub(crate) fn editor(ui: &mut Ui, rect: Rect, salt: &str, label_x: f32, ease: Ea
         if let Some(edit) = widgets::number_field_mixed(
             &mut mchild,
             ui.scope_id().with(("ease_mass", salt)),
-            Lead::None,
+            Lead::Named(tr("Mass")),
             Some((mass as f64 * 100.0).round() / 100.0),
             "",
             mfr.width(),

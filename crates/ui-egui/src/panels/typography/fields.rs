@@ -64,9 +64,9 @@ pub(super) fn font_rows(
         ui.spacing_mut().item_spacing.x = 0.0;
         // The whole layer's size can follow a variable; a selected range just takes a value.
         let e = if editing {
-            widgets::number_field(ui, Id::unique("ty_size"), Lead::None, size, "", ui.available_width() - 20.0, 1.0)
+            widgets::number_field(ui, Id::unique("ty_size"), Lead::Named(tr("Font size")), size, "", ui.available_width() - 20.0, 1.0)
         } else {
-            crate::variable_ui::number_field(app, ui, ids, "fontSize", Id::unique("ty_size"), Lead::None, size, "", ui.available_width() - 20.0)
+            crate::variable_ui::number_field(app, ui, ids, "fontSize", Id::unique("ty_size"), Lead::Named(tr("Font size")), size, "", ui.available_width() - 20.0)
         };
         match e {
             Some(FieldEdit::Set(v)) => apply_style(app, "fontSize", json!(v.clamp(1.0, 5000.0))),
@@ -354,7 +354,7 @@ fn type_settings(
         let spacing = common(doc, ids, |n| n.kind.text().map(|t| t.list_spacing.to_bits())).flatten().map(f64::from_bits);
         field_row(ui, tr("List spacing"), |ui, fw| {
             if let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, true)) =
-                widgets::number_field(ui, Id::unique("ty_list_spacing"), Lead::None, spacing, "", fw, 1.0)
+                widgets::number_field(ui, Id::unique("ty_list_spacing"), Lead::Named(tr("List spacing")), spacing, "", fw, 1.0)
             {
                 app.set_props(ids, json!({"listSpacing": v.clamp(0.0, 10_000.0)}));
             }
@@ -366,7 +366,7 @@ fn type_settings(
             common(doc, ids, |n| n.kind.text().map(|t| t.align_h != TextAlignH::Center && t.align_h != TextAlignH::Justified)).flatten();
         ui.add_enabled_ui(start_aligned != Some(false), |ui| {
             let field =
-                field_row(ui, tr("Paragraph indent"), |ui, fw| widgets::number_field(ui, Id::unique("ty_indent"), Lead::None, indent, "", fw, 1.0));
+                field_row(ui, tr("Paragraph indent"), |ui, fw| widgets::number_field(ui, Id::unique("ty_indent"), Lead::Named(tr("Paragraph indent")), indent, "", fw, 1.0));
             if let Some(FieldEdit::Set(v) | FieldEdit::Scrub(v, true)) = field {
                 app.set_props(ids, json!({"paragraphIndent": v.clamp(0.0, 10_000.0)}));
             }
