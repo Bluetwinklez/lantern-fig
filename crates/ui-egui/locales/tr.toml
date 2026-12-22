@@ -2129,6 +2129,13 @@ name = "Türkçe"
 "This file was repaired when it opened. Saving here will replace the original." = "Bu dosya açıldığında onarıldı. Burada kaydetmek özgün dosyanın yerini alır."
 "Variant (creates a component set)" = "Varyant (bileşen kümesi oluşturur)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Sürüklerken katmanları yeniden çiz"
+"Redraw layers while dragging on" = "Sürüklerken katmanları yeniden çizme açık"
+"Redraw layers while dragging off: only the outline moves" = "Sürüklerken katmanları yeniden çizme kapalı: yalnızca ana hat hareket eder"
+"Icons" = "Simgeler"
+"AI agents" = "Yapay zekâ ajanları"
+"AI agents…" = "Yapay zekâ ajanları…"
+
 [commands]
 "file.refresh" = "Kaydedilen dosyaları yeniden yükle"
 "align.bottom" = "Alta hizala"

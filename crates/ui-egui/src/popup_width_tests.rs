@@ -154,3 +154,26 @@ fn preferences_language_menu_stays_aligned_to_dropdown() {
         }
     }
 }
+
+/// Preferences is a long column of settings, and some languages' labels wrap or add rows: in a
+/// small window it must stay on the screen and scroll, not run off its top and bottom.
+#[test]
+fn preferences_fit_a_small_window_and_scroll() {
+    for height in [500.0, 700.0, 900.0] {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, height));
+        let mut app = FigApp::new(Session::new(), Box::new(NoServices));
+        app.ui.preferences = true;
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        for _ in 0..6 {
+            t += 1.0 / 60.0;
+            let raw = RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| app.ui(ui));
+            out.textures_delta.clear();
+        }
+        let windows: Vec<Rect> = ctx.memory(|m| {
+            m.areas().visible_layer_ids().into_iter().filter(|l| l.order == Order::Middle).filter_map(|l| m.area_rect(l.id)).collect()
+        });
+        assert!(windows.iter().any(|w| screen.contains_rect(*w) && w.height() > 100.0), "a Preferences window inside a {height} px high screen: {windows:?}");
+    }
+}

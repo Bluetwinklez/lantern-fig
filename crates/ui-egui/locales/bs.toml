@@ -1974,6 +1974,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "Ova datoteka je popravljena pri otvaranju. Čuvanje ovdje će zamijeniti original."
 "Variant (creates a component set)" = "Varijanta (kreira skup komponenti)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Ponovo iscrtaj slojeve pri povlačenju"
+"Icons" = "Ikone"
 
 [commands]
 

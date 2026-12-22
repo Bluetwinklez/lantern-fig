@@ -1918,6 +1918,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "Ce fichier a été réparé à l’ouverture. Enregistrer ici remplacera l’original."
 "Variant (creates a component set)" = "Variante (crée un jeu de composants)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Redessiner les calques pendant le déplacement"
+"Icons" = "Icônes"
 
 [commands]
 "file.refresh" = "Recharger les fichiers enregistrés"

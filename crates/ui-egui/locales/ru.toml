@@ -2088,6 +2088,8 @@ name = "Русский"
 "This file was repaired when it opened. Saving here will replace the original." = "Этот файл был восстановлен при открытии. Сохранение здесь заменит оригинал."
 "Variant (creates a component set)" = "Вариант (создаёт набор компонентов)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Перерисовывать слои при перетаскивании"
+"Icons" = "Значки"
 
 [commands]
 "file.refresh" = "Перезагрузить сохранённые файлы"

@@ -1908,6 +1908,8 @@ name = "Polski"
 "This file was repaired when it opened. Saving here will replace the original." = "Ten plik został naprawiony podczas otwierania. Zapisanie tutaj zastąpi oryginał."
 "Variant (creates a component set)" = "Wariant (tworzy zestaw komponentów)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Przerysowuj warstwy podczas przeciągania"
+"Icons" = "Ikony"
 
 [commands]
 "file.refresh" = "Wczytaj ponownie zapisane pliki"

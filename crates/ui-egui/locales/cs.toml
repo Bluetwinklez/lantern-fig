@@ -1853,6 +1853,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "Tento soubor byl při otevření opraven. Uložení zde nahradí originál."
 "Variant (creates a component set)" = "Varianta (vytvoří sadu komponent)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Překreslovat vrstvy při tažení"
+"Icons" = "Ikony"
 
 [commands]
 "file.refresh" = "Obnovit uložené soubory"

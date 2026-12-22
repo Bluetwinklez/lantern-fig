@@ -1814,6 +1814,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "此文件在打开时已修复。在此保存将替换原始文件。"
 "Variant (creates a component set)" = "变体（将创建组件集）"
 "{label} ({id})" = "{label}（{id}）"
+"Redraw layers while dragging" = "拖动时重绘图层"
+"Icons" = "图标"
 
 [commands]
 "file.refresh" = "重新加载已保存的文件"

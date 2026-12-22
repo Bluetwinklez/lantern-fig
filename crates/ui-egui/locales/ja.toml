@@ -1877,6 +1877,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "このファイルは開いたときに修復されました。ここに保存すると元のファイルが置き換えられます。"
 "Variant (creates a component set)" = "バリアント（コンポーネントセットを作成）"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "ドラッグ中にレイヤーを再描画"
+"Icons" = "アイコン"
 
 [commands]
 "file.refresh" = "保存済みファイルを再読み込み"

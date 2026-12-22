@@ -1917,6 +1917,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "이 파일은 열 때 복구되었습니다. 여기에 저장하면 원본이 대체됩니다."
 "Variant (creates a component set)" = "변형(구성 요소 세트 생성)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "끄는 동안 레이어 다시 그리기"
+"Icons" = "아이콘"
 
 [commands]
 "file.refresh" = "저장된 파일 다시 불러오기"

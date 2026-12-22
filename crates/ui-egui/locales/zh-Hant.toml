@@ -2024,6 +2024,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "此檔案開啟時已修復。在此儲存將取代原始檔案。"
 "Variant (creates a component set)" = "變體（會建立元件集）"
 "{label} ({id})" = "{label}（{id}）"
+"Redraw layers while dragging" = "拖曳時重繪圖層"
+"Icons" = "圖示"
 
 [commands]
 "align.bottom" = "對齊底部"

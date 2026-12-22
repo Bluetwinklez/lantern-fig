@@ -2124,6 +2124,8 @@ name = "Svenska"
 "This file was repaired when it opened. Saving here will replace the original." = "Filen reparerades när den öppnades. Om du sparar här ersätts originalet."
 "Variant (creates a component set)" = "Variant (skapar en komponentuppsättning)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Rita om lager under dragning"
+"Icons" = "Ikoner"
 
 [commands]
 "file.refresh" = "Läs in sparade filer igen"

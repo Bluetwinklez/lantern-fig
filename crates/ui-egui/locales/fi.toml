@@ -2086,6 +2086,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "Tiedosto korjattiin avattaessa. Tallentaminen tänne korvaa alkuperäisen."
 "Variant (creates a component set)" = "Muunnos (luo komponenttijoukon)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Piirrä tasot uudelleen vedettäessä"
+"Icons" = "Kuvakkeet"
 
 [commands]
 "file.refresh" = "Lataa tallennetut tiedostot uudelleen"

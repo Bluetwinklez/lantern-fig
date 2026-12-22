@@ -1818,6 +1818,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "Tệp này đã được sửa khi mở. Lưu tại đây sẽ thay thế bản gốc."
 "Variant (creates a component set)" = "Biến thể (tạo một bộ thành phần)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Vẽ lại lớp khi kéo"
+"Icons" = "Biểu tượng"
 
 [commands]
 "file.refresh" = "Tải lại các tệp đã lưu"

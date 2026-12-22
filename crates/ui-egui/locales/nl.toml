@@ -1894,6 +1894,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "Dit bestand is bij het openen hersteld. Opslaan hier vervangt het origineel."
 "Variant (creates a component set)" = "Variant (maakt een componentenset)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Lagen opnieuw tekenen tijdens slepen"
+"Icons" = "Pictogrammen"
 
 [commands]
 "file.refresh" = "Opgeslagen bestanden opnieuw laden"

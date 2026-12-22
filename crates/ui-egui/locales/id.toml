@@ -1857,6 +1857,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "File ini diperbaiki saat dibuka. Menyimpan di sini akan mengganti file asli."
 "Variant (creates a component set)" = "Varian (membuat set komponen)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Gambar ulang layer saat menyeret"
+"Icons" = "Ikon"
 
 [commands]
 "file.refresh" = "Muat ulang file tersimpan"

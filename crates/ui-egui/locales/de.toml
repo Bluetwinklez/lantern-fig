@@ -2039,6 +2039,8 @@ status = "draft — needs native review"
 "This file was repaired when it opened. Saving here will replace the original." = "Diese Datei wurde beim Öffnen repariert. Beim Speichern hier wird das Original ersetzt."
 "Variant (creates a component set)" = "Variante (erstellt einen Komponentensatz)"
 "{label} ({id})" = "{label} ({id})"
+"Redraw layers while dragging" = "Ebenen beim Ziehen neu zeichnen"
+"Icons" = "Symbole"
 
 [commands]
 "file.refresh" = "Gespeicherte Dateien neu laden"
