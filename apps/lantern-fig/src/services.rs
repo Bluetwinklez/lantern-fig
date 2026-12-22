@@ -220,6 +220,29 @@ fn system_reduce_motion() -> bool {
     }
 }
 
+/// The system's text size (1: its default), where a dependency the app already has reports one the
+/// window system doesn't apply: Windows' Accessibility ▸ Text size. (macOS has no such setting, and
+/// GNOME's reaches the window through the display scale.) Asked on a thread of its own, as the main one
+/// has yet to set up its windows.
+pub fn system_text_size() -> f64 {
+    #[cfg(target_os = "windows")]
+    {
+        let size = std::thread::spawn(|| windows::UI::ViewManagement::UISettings::new().and_then(|s| s.TextScaleFactor())).join();
+        match size {
+            Ok(Ok(size)) => size,
+            Ok(Err(e)) => {
+                log::info!("text size: can't read the system's: {e}");
+                1.0
+            }
+            Err(_) => 1.0,
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        1.0
+    }
+}
+
 /// Whether `program args` runs and prints `want` (trimmed).
 #[cfg(unix)]
 fn command_says(program: &str, args: &[&str], want: &str) -> bool {

@@ -223,6 +223,7 @@ fn ui_scale_step(s: &mut Session, dir: i32) -> Result<Value> {
         s.prefs.ui_scale = next;
         s.prefs_unsaved = true;
     }
+    s.prefs.ui_scale_chosen = true;
     Ok(json!({"scale": s.prefs.ui_scale}))
 }
 
@@ -568,6 +569,8 @@ pub fn specs() -> Vec<CommandSpec> {
             "{scale? (a size from 0.75 to 3 relative to the system's display scale: 1 is the system's own size, so 1.25 is 125 %, not 125; outside the range it stops at the nearest end; \"auto\" is 1; omit: just read it)} → {scale}: how large the whole interface is drawn; the canvas zoom is separate",
             false,
             |s, p| {
+                // Asking for a size, the system's own too, is a choice: the system's text size stays out of it.
+                s.prefs.ui_scale_chosen |= get(p, "scale").is_some();
                 match get(p, "scale") {
                     None => {}
                     Some(Value::String(v)) if v.trim().eq_ignore_ascii_case("auto") => s.prefs.ui_scale = 1.0,

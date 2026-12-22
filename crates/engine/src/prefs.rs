@@ -79,6 +79,11 @@ pub struct Prefs {
     /// [`UI_SCALE_MAX`]). The canvas zoom is separate.
     #[serde(deserialize_with = "read_ui_scale")]
     pub ui_scale: f64,
+    /// The person chose [`ui_scale`](Self::ui_scale) (Preferences, its keys, `pref.uiScale`): the system's
+    /// text size no longer sets it.
+    pub ui_scale_chosen: bool,
+    /// The text size of the system that `ui_scale` was last taken from ([`Self::follow_text_size`]).
+    pub ui_scale_system: Option<f64>,
     /// Files that have a path are saved by themselves a few seconds after they change (the app's
     /// timer; off: only File ▸ Save writes them).
     pub auto_save: bool,
@@ -237,6 +242,8 @@ impl Default for Prefs {
             high_contrast: false,
             nav_bar_auto_hide: false,
             ui_scale: 1.0,
+            ui_scale_chosen: false,
+            ui_scale_system: None,
             auto_save: false,
             start_on_home: false,
             auto_update_check: false,
@@ -290,6 +297,21 @@ pub struct DefaultProps {
     pub shape: Option<Value>,
     /// For new text.
     pub text: Option<Value>,
+}
+
+impl Prefs {
+    /// Draw the interface at the system's text size `size` (1: its default), as long as nobody chose
+    /// a size. A size kept by an app that didn't record who chose it is the person's.
+    pub fn follow_text_size(&mut self, size: f64) {
+        let ours = self.ui_scale == 1.0 || self.ui_scale_system == Some(self.ui_scale);
+        if self.ui_scale_chosen || !ours {
+            return;
+        }
+        if let Some(size) = clamp_ui_scale(size) {
+            self.ui_scale = size.max(1.0);
+            self.ui_scale_system = Some(self.ui_scale);
+        }
+    }
 }
 
 /// Clipboard contents (internal; the UI mirrors to the system clipboard).

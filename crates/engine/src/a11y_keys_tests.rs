@@ -68,6 +68,33 @@ fn high_contrast_is_a_preference_that_persists() {
 }
 
 #[test]
+fn the_interface_starts_at_the_systems_text_size_until_a_size_is_chosen() {
+    let mut s = Session::new();
+    s.prefs.follow_text_size(1.5);
+    assert_eq!(s.prefs.ui_scale, 1.5);
+    // The next start reads it back and follows a changed setting, down to the default too.
+    let kept = serde_json::to_value(&s.prefs).unwrap();
+    s.prefs = serde_json::from_value(kept).unwrap();
+    s.prefs.follow_text_size(1.0);
+    assert_eq!(s.prefs.ui_scale, 1.0);
+    // Going back to 100 % is a choice like any other.
+    s.prefs.follow_text_size(2.0);
+    s.execute("pref.uiScaleReset", &json!({})).unwrap();
+    s.prefs.follow_text_size(2.0);
+    assert_eq!(s.prefs.ui_scale, 1.0);
+    // A size from an older settings file was the person's.
+    let mut old: crate::Prefs = serde_json::from_value(json!({"ui_scale": 1.25})).unwrap();
+    old.follow_text_size(2.0);
+    assert_eq!(old.ui_scale, 1.25);
+    // Whatever the system says, the size stays one the interface can be drawn at.
+    let mut odd = crate::Prefs::default();
+    odd.follow_text_size(f64::NAN);
+    assert_eq!(odd.ui_scale, 1.0);
+    odd.follow_text_size(40.0);
+    assert_eq!(odd.ui_scale, crate::UI_SCALE_MAX);
+}
+
+#[test]
 fn interface_size_is_relative_to_the_system_and_persists() {
     let mut s = Session::new();
     assert_eq!(s.prefs.ui_scale, 1.0, "the system's own size by default");

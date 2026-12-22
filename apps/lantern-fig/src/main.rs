@@ -493,6 +493,10 @@ fn main() -> eframe::Result {
         // A first start never signed anything as "You", so no "You" message is this profile's.
         session.prefs.was_default_name = false;
     }
+    // A run an agent started looks the same on every machine.
+    if port.is_none() {
+        session.prefs.follow_text_size(services::system_text_size());
+    }
     lantern_fig_engine::keymap::set_custom(&session.prefs.shortcuts);
     let first_run = svc.prefs.is_none() && args.join.is_none();
     // Initialise the interface language before opening files, as startup can now show an import
