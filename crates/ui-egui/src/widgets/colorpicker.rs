@@ -626,6 +626,7 @@ fn sv_square(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
     m2.add_triangle(0, 2, 3);
     ui.painter().add(m2);
     let resp = ui.interact(rect, Id::unique("cp_sv"), Sense::click_and_drag());
+    crate::a11y::image(&resp, tr("Saturation and brightness"));
     let mut changed = false;
     if (resp.dragged() || resp.clicked() || resp.drag_started())
         && let Some(p) = resp.interact_pointer_pos()
@@ -658,7 +659,7 @@ fn hue_slider(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
         }
     }
     ui.painter().add(m);
-    slider_knob(ui, rect, hsb.h / 360.0, Id::unique("cp_hue"))
+    slider_knob(ui, rect, hsb.h / 360.0, Id::unique("cp_hue"), tr("Hue"))
         .map(|(t, done)| {
             hsb.h = (t * 360.0).clamp(0.0, 359.9);
             (true, done)
@@ -666,8 +667,9 @@ fn hue_slider(ui: &mut Ui, rect: Rect, hsb: &mut Hsb) -> (bool, bool) {
         .unwrap_or((false, false))
 }
 
-fn slider_knob(ui: &mut Ui, rect: Rect, t: f32, id: Id) -> Option<(f32, bool)> {
+fn slider_knob(ui: &mut Ui, rect: Rect, t: f32, id: Id, name: &str) -> Option<(f32, bool)> {
     let resp = ui.interact(rect.expand(4.0), id, Sense::click_and_drag());
+    crate::a11y::slider(&resp, name, Some(f64::from(t)), 0.0, 1.0);
     let x = rect.min.x + t.clamp(0.0, 1.0) * rect.width();
     ui.painter().circle_stroke(pos2(x, rect.center().y), rect.height() / 2.0 + 1.0, Stroke::new(2.0, Color32::WHITE));
     ui.painter().circle_stroke(pos2(x, rect.center().y), rect.height() / 2.0 + 2.0, Stroke::new(1.0, Color32::from_black_alpha(80)));
@@ -699,7 +701,7 @@ fn alpha_slider(ui: &mut Ui, rect: Rect, color: Color) -> Option<(f32, bool)> {
     m.add_triangle(0, 1, 2);
     m.add_triangle(0, 2, 3);
     ui.painter().add(m);
-    slider_knob(ui, rect, color.a, Id::unique("cp_alpha"))
+    slider_knob(ui, rect, color.a, Id::unique("cp_alpha"), tr("Opacity"))
 }
 
 /// The image files the picker offers.
@@ -1010,11 +1012,12 @@ fn gradient_controls(
     let mut changed = false;
     let mut done = false;
     // The bar first, so the stops on it take their own clicks.
-    let bresp = ui.interact(bar, Id::unique("cp_bar"), Sense::click());
+    let bresp = ui.interact(bar, Id::unique("cp_bar"), Sense::CLICK);
     for (i, s) in g.stops.clone().iter().enumerate() {
         let x = bar.min.x + s.position * bar.width();
         let r = Rect::from_center_size(pos2(x, bar.center().y), vec2(12.0, 18.0));
         let resp = ui.interact(r, Id::unique(("cp_stopk", i)), Sense::click_and_drag());
+        crate::a11y::toggle(&resp, &format!("{} {}: {}", tr("Gradient stop"), i + 1, s.color.to_hex()), i == sel);
         ui.painter().rect_filled(r, CornerRadius::same(3), doc_c32(ui.ctx(), s.color.with_alpha(1.0)));
         ui.painter().rect_stroke(
             r,

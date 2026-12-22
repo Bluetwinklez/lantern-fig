@@ -308,6 +308,7 @@ fn range_fill(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId, start: 
             Some(p) => {
                 widgets::paint_swatch(ui.painter(), sw, p);
                 let range_swatch = ui.interact(sw.expand(2.0), Id::unique("range_swatch"), Sense::click());
+                crate::a11y::color(&range_swatch, tr("Fill"), &p.solid_color().map_or_else(|| tr("Gradient").to_string(), |c| c.to_hex()));
                 app.picker_control(crate::colorpicker::PickerTarget::TextRange { id, start, end }, &range_swatch);
                 if let Some(c) = p.solid_color() {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text_r));
@@ -324,6 +325,7 @@ fn range_fill(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId, start: 
             None => {
                 ui.painter().text(pos2(text_r.min.x, r.center().y), Align2::LEFT_CENTER, tr("Mixed"), regular(11.0), t.text_secondary);
                 let response = ui.interact(r, Id::unique("range_mixed"), Sense::click());
+                crate::a11y::color(&response, tr("Fill"), tr("Mixed"));
                 app.picker_control(crate::colorpicker::PickerTarget::TextRange { id, start, end }, &response);
             }
         }

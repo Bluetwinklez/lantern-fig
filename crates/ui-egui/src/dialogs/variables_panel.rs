@@ -543,6 +543,7 @@ fn library_title(ui: &mut Ui, name: &str) {
 fn collection_row(app: &mut FigApp, ui: &mut Ui, view: &View, c: &Collection, st: &mut Editor) {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(SIDEBAR_W, 30.0), Sense::click());
+    crate::a11y::list_item(&resp, &c.name, view.is(st.library.as_deref()) && st.collection.as_deref() == Some(c.id.as_str()));
     let r = r.shrink2(vec2(8.0, 1.0));
     let selected = view.is(st.library.as_deref()) && st.collection.as_deref() == Some(c.id.as_str());
     if selected {
@@ -636,6 +637,7 @@ fn group_rows(app: &mut FigApp, ui: &mut Ui, view: &View, coll: &Collection, st:
         let depth = g.map_or(0, |g| g.matches('/').count());
         let x = r.min.x + 20.0 + depth as f32 * 12.0;
         let label = g.map_or(tr("All variables"), |g| g.rsplit('/').next().unwrap_or(g));
+        crate::a11y::list_item(&resp, label, on);
         let count = names.iter().filter(|n| g.is_none_or(|g| n.starts_with(&format!("{g}/")))).count();
         ui.painter().text(pos2(r.max.x - 8.0, r.center().y), Align2::RIGHT_CENTER, count.to_string(), regular(10.0), t.text_tertiary);
         let name_r = Rect::from_min_max(pos2(x, r.min.y + 3.0), pos2(r.max.x - 28.0, r.max.y - 3.0));
@@ -1024,7 +1026,7 @@ fn table(app: &mut FigApp, ui: &mut Ui, view: &View, st: &mut Editor) {
         if view.editable() {
             create_row(app, ui, view, coll, st);
             // A click on the empty space below the rows clears the selection.
-            let (_, empty) = ui.allocate_exact_size(vec2(width, ui.available_height().max(24.0)), Sense::click());
+            let (_, empty) = ui.allocate_exact_size(vec2(width, ui.available_height().max(24.0)), Sense::CLICK);
             if empty.clicked() {
                 st.selected.clear();
             }
@@ -1120,6 +1122,7 @@ fn var_row(app: &mut FigApp, ui: &mut Ui, view: &View, coll: &Collection, v: &Va
     let t = Tokens::get(ui.ctx());
     let editable = view.editable();
     let (r, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    crate::a11y::list_item(&resp, &v.name, editable && st.selected.contains(&v.id));
     let selected = editable && st.selected.contains(&v.id);
     if selected {
         ui.painter().rect_filled(r, CornerRadius::ZERO, t.selected_row);
@@ -1260,6 +1263,7 @@ fn value_cell(app: &mut FigApp, ui: &mut Ui, view: &View, v: &Variable, coll: &C
     if let VariableValue::Alias(target) = val {
         let full = view.vars.get_by_id(target).map(|x| x.name.as_str()).unwrap_or(tr("Missing variable"));
         let resp = ui.interact(body, id.with("alias"), if editable { Sense::click() } else { Sense::hover() });
+        crate::a11y::combo(&resp, &v.name, full, false);
         let resp = if editable { resp.on_hover_text(tr("Change alias")) } else { resp };
         ui.painter().rect_filled(body, CornerRadius::same(5), t.field);
         let chip = body.shrink2(vec2(3.0, 3.0));

@@ -193,6 +193,7 @@ fn link_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
     let t = Tokens::get(ui.ctx());
     let galley = ui.painter().layout_no_wrap(label.to_string(), regular(11.0), t.text_secondary);
     let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, FIELD_H), Sense::click());
+    crate::a11y::named_button(&resp, label);
     if resp.hovered() {
         ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
     }
@@ -272,6 +273,7 @@ fn action_item(app: &mut FigApp, ui: &mut Ui, item: ActionItem<'_, '_>) -> (Rect
                 ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
             }
             let text = action_summary(cx.doc, a);
+            crate::a11y::disclosure(&resp, &text, false);
             let shown = widgets::elide(ui, &text, w - 12.0);
             ui.painter().text(pos2(r.min.x + 6.0, r.center().y), Align2::LEFT_CENTER, &shown, regular(11.0), t.text);
             let resp = if shown != text { resp.on_hover_text(text) } else { resp };

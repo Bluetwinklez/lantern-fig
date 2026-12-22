@@ -58,6 +58,7 @@ pub fn panel(app: &mut FigApp, ui: &mut Ui) {
         // The first category starts open.
         let open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(cat == "Phone");
         let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
+        crate::a11y::disclosure(&resp, tr(cat), open);
         if resp.hovered() {
             ui.painter().rect_filled(r.shrink2(vec2(8.0, 2.0)), CornerRadius::same(5), t.hover);
         }
@@ -76,6 +77,7 @@ pub fn panel(app: &mut FigApp, ui: &mut Ui) {
         }
         for (_, name, pw, ph) in lantern_fig_engine::cmd::create::FRAME_PRESETS.iter().filter(|(c, ..)| *c == cat) {
             let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+            crate::a11y::named_button(&resp, name);
             if resp.hovered() {
                 ui.painter().rect_filled(r.shrink2(vec2(8.0, 1.0)), CornerRadius::same(5), t.hover);
             }

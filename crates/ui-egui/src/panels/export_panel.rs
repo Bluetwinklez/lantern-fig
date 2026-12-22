@@ -257,6 +257,7 @@ fn print_row(app: &mut FigApp, ui: &mut Ui, ids: &[NodeId], i: usize, p: &PrintS
         let open_id = Id::unique(("export_print", i));
         let open = egui::Popup::is_id_open(ui.ctx(), open_id);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), FIELD_H), Sense::click());
+        crate::a11y::menu_button(&resp, tr("PDF print settings"), open);
         if resp.hovered() || open {
             ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
         }
@@ -373,6 +374,7 @@ fn preview(app: &mut FigApp, ui: &mut Ui, doc: &Document, id: NodeId, settings: 
         let selector_w = if settings.len() > 1 { 80.0 } else { 0.0 };
         let toggle_w = (ui.available_width() - selector_w).max(40.0);
         let (r, resp) = ui.allocate_exact_size(vec2(toggle_w, FIELD_H), Sense::click());
+        crate::a11y::disclosure(&resp, tr("Preview"), open);
         if resp.hovered() {
             ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
         }
@@ -467,6 +469,7 @@ pub(crate) fn wide_button(ui: &mut Ui, label: &str) -> bool {
     row(ui, 40.0, |ui| {
         let w = ui.available_width();
         let (r, resp) = ui.allocate_exact_size(vec2(w, FIELD_H), Sense::click());
+        crate::a11y::named_button(&resp, label);
         if resp.hovered() {
             ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
         }

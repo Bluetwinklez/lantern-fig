@@ -115,6 +115,7 @@ pub(super) fn export_dialog(app: &mut FigApp, ctx: &Context) {
         };
         let row_tip = |ui: &mut egui::Ui, label: &str, tip: Option<&str>| {
             let (r, resp) = ui.allocate_exact_size(vec2(320.0, 30.0), Sense::click());
+            crate::a11y::named_button(&resp, label);
             if resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
             }

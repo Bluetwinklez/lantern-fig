@@ -2194,6 +2194,7 @@ fn pill(ui: &mut Ui, t: &Tokens, label: &str, on: bool) -> egui::Response {
     let font = regular(10.5);
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, if on { t.accent_text } else { t.text_secondary });
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 22.0), Sense::click());
+    a11y::toggle(&resp, label, on);
     let fill = if on {
         t.selected_row
     } else if resp.hovered() {

@@ -437,6 +437,7 @@ fn title(ui: &mut Ui, w: f32, text: &str) {
 fn fold_title(ui: &mut Ui, w: f32, name: &str, open: bool, folder: bool) -> bool {
     let t = Tokens::get(ui.ctx());
     let (hr, resp) = ui.allocate_exact_size(vec2(w, if folder { 26.0 } else { 32.0 }), Sense::click());
+    crate::a11y::disclosure(&resp, name, open);
     let chevron = Rect::from_center_size(pos2(hr.min.x + PAD + 5.0, hr.center().y), vec2(12.0, 12.0));
     icons::paint(ui.painter(), chevron, if open { Icon::Chevron } else { Icon::ChevronRight }, t.icon_secondary);
     let (font, col) = if folder { (regular(11.0), t.text_secondary) } else { (semibold(11.0), t.text) };
@@ -567,6 +568,7 @@ fn style_rows(ui: &mut Ui, w: f32, src: &Source, list: &[StyleRow], act: &mut Op
     let t = Tokens::get(ui.ctx());
     for s in list {
         let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+        crate::a11y::named_button(&resp, &s.name);
         if resp.hovered() {
             ui.painter().rect_filled(r.shrink2(vec2(8.0, 1.0)), CornerRadius::same(5), t.hover);
         }

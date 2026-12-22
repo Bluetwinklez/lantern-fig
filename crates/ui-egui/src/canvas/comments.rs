@@ -597,6 +597,7 @@ fn composer(ui: &mut Ui, id: Id, text: &mut String, hint: &str, people: &[String
         let mut chosen = None;
         for (k, name) in pick.names.iter().enumerate() {
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+            crate::a11y::menu_item(&resp, name, "", None);
             if k == pick.sel || resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(5), if k == pick.sel { t.selected_row } else { t.hover });
             }
@@ -729,6 +730,7 @@ fn message(
                         for e in REACTIONS {
                             let on = m.reacted(e, cx.me);
                             let (r, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                            crate::a11y::toggle(&resp, e, on);
                             if on || resp.hovered() {
                                 ui.painter().rect_filled(r, CornerRadius::same(6), if on { t.selected_row } else { t.hover });
                             }
@@ -788,6 +790,7 @@ fn message(
                     );
                     let galley = ui.painter().layout_job(job);
                     let (rect, resp) = ui.allocate_exact_size(galley.size() + vec2(14.0, 6.0), Sense::click());
+                    crate::a11y::toggle(&resp, &format!("{} {}", r.emoji, r.users.len()), on);
                     let cr = CornerRadius::same((rect.height() / 2.0) as u8);
                     ui.painter().rect_filled(
                         rect,
@@ -1181,6 +1184,7 @@ pub fn panel(app: &mut FigApp, ui: &mut Ui) {
         let body = ui.painter().layout(c.first.text.clone(), regular(12.0), t.text, w - 64.0);
         let lines = body.rows.len().clamp(1, 3) as f32;
         let (r, resp) = ui.allocate_exact_size(vec2(w, 52.0 + 16.0 * lines), Sense::click());
+        crate::a11y::list_item(&resp, &format!("{}: {}", c.first.author, c.first.text), app.ui.comments.open == Some(c.id));
         if app.ui.comments.open == Some(c.id) {
             ui.painter().rect_filled(r, CornerRadius::ZERO, t.selected_row);
             if scroll {
@@ -1257,6 +1261,7 @@ pub fn presenter(app: &mut FigApp, ctx: &egui::Context, frame: NodeId, place: cr
         let r = pin_rect(p.at);
         egui::Area::new(Id::unique(("present_comment_pin", p.id))).order(egui::Order::Foreground).fixed_pos(r.min).show(ctx, |ui| {
             let (rr, resp) = ui.allocate_exact_size(r.size(), Sense::click());
+            crate::a11y::toggle(&resp, crate::i18n::tr("Comment"), open == Some(p.id));
             paint_pin(ui.painter(), rr, p, open == Some(p.id) || resp.hovered());
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 clicked = Some(p.id);

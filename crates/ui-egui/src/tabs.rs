@@ -316,7 +316,7 @@ fn drag_free_space(ui: &mut Ui, rect: Rect, from_x: f32, to_x: f32) {
         return;
     }
     let free = Rect::from_min_max(pos2(from_x, rect.min.y), pos2(to_x, rect.max.y));
-    let drag = ui.interact(free, ui.scope_id().with("titlebar_drag"), Sense::click_and_drag());
+    let drag = ui.interact(free, ui.scope_id().with("titlebar_drag"), Sense::CLICK | Sense::DRAG);
     if drag.drag_started() {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
@@ -795,7 +795,7 @@ pub fn resize_edges(ctx: &egui::Context) {
     ];
     egui::Area::new(egui::Id::unique("window_resize_edges")).order(egui::Order::Foreground).fixed_pos(s.min).interactable(true).show(ctx, |ui| {
         for (k, (r, dir, cursor)) in zones.into_iter().enumerate() {
-            let resp = ui.interact(r, egui::Id::unique(("window_edge", k)), Sense::drag());
+            let resp = ui.interact(r, egui::Id::unique(("window_edge", k)), Sense::DRAG);
             if resp.hovered() || resp.dragged() {
                 ui.ctx().set_cursor_icon(cursor);
             }

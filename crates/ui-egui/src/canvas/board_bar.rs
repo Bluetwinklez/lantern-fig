@@ -747,13 +747,13 @@ pub(crate) fn grid_settings(app: &mut FigApp, ui: &mut Ui) {
             let (mut spacing, mut major) = (g.spacing, g.major);
             ui.label(tr("Spacing"));
             let (lo, hi) = lantern_fig_engine::board_grid::SPACING;
-            if ui.add(egui::DragValue::new(&mut spacing).range(lo..=hi)).changed() {
+            if crate::a11y::named(ui.add(egui::DragValue::new(&mut spacing).range(lo..=hi)), tr("Spacing")).changed() {
                 set = Some(json!({"spacing": spacing}));
             }
             if g.style == GridStyle::Graph {
                 ui.label(tr("Strong line every"));
                 let (lo, hi) = lantern_fig_engine::board_grid::MAJOR;
-                if ui.add(egui::DragValue::new(&mut major).range(lo..=hi)).changed() {
+                if crate::a11y::named(ui.add(egui::DragValue::new(&mut major).range(lo..=hi)), tr("Strong line every")).changed() {
                     set = Some(json!({"major": major}));
                 }
             }
@@ -762,7 +762,7 @@ pub(crate) fn grid_settings(app: &mut FigApp, ui: &mut Ui) {
             let (mut size, mut contrast) = (g.size, g.contrast);
             ui.label(tr("Size"));
             let (lo, hi) = lantern_fig_engine::board_grid::SIZE;
-            if ui.add(egui::Slider::new(&mut size, lo..=hi).max_decimals(2)).changed() {
+            if crate::a11y::named(ui.add(egui::Slider::new(&mut size, lo..=hi).max_decimals(2)), tr("Size")).changed() {
                 set = Some(json!({"size": size}));
             }
             ui.label(tr("Contrast"));

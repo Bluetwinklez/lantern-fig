@@ -215,6 +215,7 @@ pub(crate) fn font_picker(
                             ui.painter().text(pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, *label, semibold(10.5), t.text_secondary);
                         }
                         PickRow::Family(f) => {
+                            crate::a11y::list_item(&resp, f, current.is_some_and(|c| c.eq_ignore_ascii_case(f)));
                             let hovered = resp.hovered() || hi == Some(i);
                             if hovered {
                                 ui.painter().rect_filled(rect, CornerRadius::same(5), t.accent);

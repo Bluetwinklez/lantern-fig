@@ -61,6 +61,7 @@ pub fn panel(app: &mut FigApp, ui: &mut Ui, rect: Rect, t: &Tokens) {
             row(ui, 32.0, |ui| {
                 let on = current == ease;
                 let (r, resp) = ui.allocate_exact_size(vec2(wide, 24.0), Sense::click());
+                crate::a11y::toggle(&resp, name, on);
                 if on {
                     ui.painter().rect_filled(r, CornerRadius::same(5), t.selected_row);
                 } else if resp.hovered() {

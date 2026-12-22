@@ -303,6 +303,7 @@ pub fn chip(app: &mut FigApp, ui: &mut Ui, doc: &Document, ids: &[NodeId], slot:
         let buttons = if changes > 0 { 56.0 } else { 32.0 };
         let w = (ui.available_width() - buttons).max(40.0);
         let (r, resp) = ui.allocate_exact_size(vec2(w, widgets::FIELD_H), Sense::click());
+        crate::a11y::menu_button(&resp, &name, false);
         if resp.hovered() {
             ui.painter().rect_filled(r, CornerRadius::same(5), t.hover);
         }
@@ -445,6 +446,7 @@ fn menu_button(ui: &mut Ui, label: &str) -> Response {
     let t = Tokens::get(ui.ctx());
     let galley = ui.painter().layout_no_wrap(label.to_string(), regular(11.0), t.menu_text);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, widgets::FIELD_H), Sense::click());
+    crate::a11y::named_button(&resp, label);
     ui.painter().rect_filled(rect, CornerRadius::same(5), if resp.hovered() { t.menu_hover } else { Color32::TRANSPARENT });
     ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.menu_dim), egui::StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, regular(11.0), t.menu_text);
@@ -544,6 +546,7 @@ fn style_row(ui: &mut Ui, s: &Style, key: Key, slot: StyleSlot, applied: bool, e
     let t = Tokens::get(ui.ctx());
     let h = if slot == StyleSlot::Text { TEXT_ROW_H } else { ROW_H };
     let (r, resp) = ui.allocate_exact_size(vec2(W, h), Sense::click());
+    crate::a11y::list_item(&resp, &s.name, applied);
     let edit_r = Rect::from_center_size(pos2(r.max.x - 14.0, r.center().y), vec2(22.0, 22.0));
     let hovered = resp.hovered() || ui.rect_contains_pointer(edit_r);
     if hovered {
@@ -608,6 +611,7 @@ fn style_grid(ui: &mut Ui, list: &[(&Style, Key)], applied: Option<&Key>, editab
             ui.spacing_mut().item_spacing.x = 6.0;
             for (s, key) in chunk {
                 let (r, resp) = ui.allocate_exact_size(cell, Sense::click());
+                crate::a11y::list_item(&resp, &s.name, applied == Some(key));
                 match text_def(s) {
                     Some(def) => {
                         let fill = if resp.hovered() { t.menu_hover } else { Color32::from_white_alpha(14) };
@@ -805,6 +809,7 @@ fn listing(app: &FigApp, ui: &mut Ui, doc: &Document, p: &mut Picker, out: &mut 
                     let chevron = Rect::from_center_size(pos2(r.min.x + 10.0, r.center().y), vec2(10.0, 10.0));
                     icons::paint(ui.painter(), chevron, if closed { Icon::ChevronRight } else { Icon::Chevron }, t.menu_dim);
                     let label = f.split('/').map(str::trim).collect::<Vec<_>>().join(" / ");
+                    crate::a11y::disclosure(&resp, &label, !closed);
                     crate::bidi::paint_name(ui.painter(), pos2(r.min.x + 22.0, r.center().y), &label, regular(11.0), t.menu_dim, W - 26.0);
                     if resp.clicked() && q.is_empty() {
                         out.act = Some(Act::ToggleFolder(fold.clone()));
@@ -857,6 +862,7 @@ fn listing(app: &FigApp, ui: &mut Ui, doc: &Document, p: &mut Picker, out: &mut 
 fn property_row(ui: &mut Ui, label: &str, paint: Option<&Paint>, slot: StyleSlot) -> bool {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(W, ROW_H), if paint.is_some() { Sense::click() } else { Sense::hover() });
+    crate::a11y::named_button(&resp, label);
     if paint.is_some() && resp.hovered() {
         ui.painter().rect_filled(r, CornerRadius::same(5), t.menu_hover);
     }
@@ -889,6 +895,7 @@ fn binding_cell(ui: &mut Ui, doc: &Document, style: &Style, field: &str, kind: l
     let chip = Rect::from_min_max(pos2(row.max.x - w - 4.0, row.min.y + 4.0), pos2(row.max.x - 4.0, row.max.y - 4.0));
     let resp =
         ui.interact(chip, id, Sense::click()).on_hover_text(crate::i18n::trf("Bound to {name}. Click to detach the variable.", &[("name", &name)]));
+    crate::a11y::named_button(&resp, name);
     ui.painter().rect_filled(chip, CornerRadius::same(4), if resp.hovered() { t.menu_hover } else { t.menu });
     ui.painter().rect_stroke(chip, CornerRadius::same(4), Stroke::new(1.0, t.menu_dim.gamma_multiply(0.4)), egui::StrokeKind::Inside);
     icons::paint(ui.painter(), Rect::from_center_size(pos2(chip.min.x + 9.0, chip.center().y), vec2(11.0, 11.0)), Icon::Variable, t.menu_dim);
@@ -1243,6 +1250,7 @@ fn editor(ui: &mut Ui, doc: &Document, p: &mut Picker, out: &mut Frame) {
     ui.add_space(6.0);
     caption(ui, tr("Name"));
     let r = ui.add(egui::TextEdit::singleline(&mut e.name).font(regular(11.0)).desired_width(W));
+    crate::a11y::text(&r, tr("Name"), &e.name);
     if e.focus {
         r.request_focus();
         let mut state = egui::TextEdit::load_state(ui.ctx(), r.id).unwrap_or_default();
@@ -1254,7 +1262,8 @@ fn editor(ui: &mut Ui, doc: &Document, p: &mut Picker, out: &mut Frame) {
     crate::widgets::select_all_on_focus(ui, &r, &e.name);
     ui.add_space(6.0);
     caption(ui, tr("Description"));
-    ui.add(egui::TextEdit::multiline(&mut e.description).font(regular(11.0)).desired_width(W).desired_rows(2));
+    let r = ui.add(egui::TextEdit::multiline(&mut e.description).font(regular(11.0)).desired_width(W).desired_rows(2));
+    crate::a11y::text(&r, tr("Description"), &e.description);
     ui.add_space(8.0);
     caption(ui, tr("Properties"));
     ui.scope(|ui| {
@@ -1532,6 +1541,7 @@ pub fn local_styles(app: &mut FigApp, ui: &mut Ui, doc: &Document) {
                 shown.push(s);
                 let w = ui.available_width();
                 let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+                crate::a11y::list_item(&resp, &s.name, false);
                 if resp.hovered() {
                     ui.painter().rect_filled(r, CornerRadius::ZERO, t.hover);
                 }

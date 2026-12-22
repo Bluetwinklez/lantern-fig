@@ -1046,6 +1046,7 @@ pub fn categories_section(app: &mut FigApp, ui: &mut Ui) {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for col in AnnotationCategory::COLORS {
                     let (cr, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                    crate::a11y::toggle(&resp, &col.to_hex(), col.to_hex() == c.color.to_hex());
                     ui.painter().rect_filled(cr, CornerRadius::same(4), doc_c32(ui.ctx(), col));
                     if col.to_hex() == c.color.to_hex() {
                         ui.painter().rect_stroke(cr.expand(2.0), CornerRadius::same(5), Stroke::new(1.5, ACCENT), StrokeKind::Inside);

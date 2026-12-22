@@ -394,6 +394,7 @@ fn timeline(ui: &Ui, r: Rect, dot_y: f32, top: bool, bottom: bool, current: bool
 fn current_row(ui: &mut Ui, more: bool, active: bool) -> bool {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    crate::a11y::list_item(&resp, tr("Current version"), active);
     if active {
         ui.painter().rect_filled(r, CornerRadius::ZERO, t.selected_row);
     } else if resp.hovered() {
@@ -418,6 +419,7 @@ fn version_row(ui: &mut Ui, row: &Row, last: bool, previewing: bool) -> Option<A
     });
     let desc_h = desc.as_ref().map(|g| g.size().y + 4.0).unwrap_or(0.0);
     let (r, resp) = ui.allocate_exact_size(vec2(w, 50.0 + desc_h), Sense::click());
+    crate::a11y::list_item(&resp, &row.name, previewing);
     let hovered = ui.rect_contains_pointer(r);
     if previewing {
         ui.painter().rect_filled(r, CornerRadius::ZERO, t.selected_row);
@@ -565,6 +567,7 @@ fn autosave_group(ui: &mut Ui, n: usize, open: bool, last: bool) -> bool {
     let chevron = Rect::from_center_size(pos2(r.min.x + TEXT_X + 6.0, r.center().y), vec2(12.0, 12.0));
     icons::paint(ui.painter(), chevron, if open { Icon::Chevron } else { Icon::ChevronRight }, t.icon_secondary);
     let label = trn("{n} autosave versions", n, &[]);
+    crate::a11y::disclosure(&resp, &label, open);
     ui.painter().text(pos2(chevron.max.x + 6.0, r.center().y), Align2::LEFT_CENTER, label, regular(11.0), t.text_secondary);
     resp.on_hover_text(if open { tr("Fold autosaves") } else { tr("Show autosaves") }).clicked()
 }

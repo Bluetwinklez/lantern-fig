@@ -115,6 +115,114 @@ fn the_screen_reader_tree_names_tools_layers_fields_tabs_and_the_canvas() {
     assert_eq!(canvas.live(), Some(egui::accesskit::Live::Polite));
 }
 
+/// The controls in `nodes` the keyboard or a click reaches that a screen reader would announce
+/// without a name, each with where it is.
+fn unnamed(state: &str, nodes: &[Node]) -> Vec<String> {
+    use egui::accesskit::Action;
+    let said = |s: Option<&str>| s.is_some_and(|s| !s.trim().is_empty());
+    nodes
+        .iter()
+        .filter(|n| n.supports_action(Action::Focus) && !matches!(n.role(), Role::Window | Role::TextRun))
+        // A dropdown without a label goes by what it shows, clickable text by itself.
+        .filter(|n| !(said(n.label()) || said(n.placeholder()) || !n.labelled_by().is_empty()))
+        .filter(|n| !(matches!(n.role(), Role::ComboBox | Role::Label | Role::Link) && said(n.value())))
+        .map(|n| {
+            let b = n.bounds().unwrap_or_default();
+            format!("{state}: {:?} {:?} at {:.0},{:.0} {:.0}x{:.0}", n.role(), n.value(), b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0)
+        })
+        .collect()
+}
+
+/// A file with something for every panel: an auto layout frame with effects, strokes, a text, a
+/// gradient, a component, styles, variables (one aliased), a prototype link, a comment, a version,
+/// export settings and animation.
+fn full() -> (Ui, NodeId, NodeId, NodeId) {
+    let mut s = Session::new();
+    let mut run = |command: &str, params: serde_json::Value| s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"));
+    let frame = id(run("frame.create", json!({"x": 0, "y": 0, "width": 300, "height": 200})));
+    let rect = id(run("shape.rectangle", json!({"x": 10, "y": 10, "width": 40, "height": 30, "parent": frame})));
+    let text = id(run("text.create", json!({"x": 10, "y": 60, "text": "Words", "parent": frame})));
+    run("layout.add", json!({"ids": [frame], "direction": "vertical"}));
+    run("select.set", json!({"ids": [rect]}));
+    run("stroke.set", json!({"ids": [rect], "color": "#224466"}));
+    run("variable.createCollection", json!({"name": "Theme"}));
+    run("variable.create", json!({"collection": "Theme", "name": "brand", "type": "color", "value": "#FF0000"}));
+    run("variable.create", json!({"collection": "Theme", "name": "size/large", "type": "number", "value": 12}));
+    run("comment.add", json!({"x": 10, "y": 10, "text": "Check the spacing"}));
+    run("file.saveVersion", json!({"name": "First"}));
+    let mut u = Ui::new(s);
+    u.frame(vec![]);
+    (u, frame, rect, text)
+}
+
+#[test]
+fn no_panel_or_dialog_has_an_unnamed_control() {
+    type Open = fn(&mut Ui);
+    let on = |u: &mut Ui, ids: &[NodeId]| {
+        u.app.run("select.set", json!({"ids": ids}));
+    };
+    let mut missing = Vec::new();
+    // The properties panel, by what is selected and its tab.
+    let (mut u, frame, rect, text) = full();
+    for (what, ids) in [("nothing", vec![]), ("frame", vec![frame]), ("rectangle", vec![rect]), ("text", vec![text]), ("several", vec![rect, text])] {
+        for tab in [crate::RightTab::Design, crate::RightTab::Prototype, crate::RightTab::Inspect] {
+            on(&mut u, &ids);
+            u.app.ui.right_tab = tab;
+            missing.extend(unnamed(&format!("{tab:?} with {what} selected"), &tree(&mut u)));
+        }
+    }
+    let states: [(&str, Open); 22] = [
+        ("assets", |u| u.app.ui.left_tab = crate::LeftTab::Assets),
+        ("frame presets", |u| drop(u.app.run("tool.set", json!({"tool": "frame"})))),
+        ("comments", |u| drop(u.app.run("tool.set", json!({"tool": "comment"})))),
+        ("comment thread", |u| {
+            let first = u.app.session.doc().unwrap().comments.first().map(|c| c.id);
+            u.app.ui.comments.open = first;
+        }),
+        ("versions", |u| crate::versions::open(&mut u.app)),
+        ("motion", |u| crate::motion::set_open(&mut u.app, true)),
+        ("fill picker", |u| {
+            let ids = u.app.session.selection();
+            u.app.ui.picker = Some(crate::colorpicker::PickerTarget::Paint { fills: true, index: 0, ids });
+        }),
+        ("variables", |u| u.app.ui.variables = Some(Default::default())),
+        ("preferences", |u| u.app.ui.preferences = true),
+        ("about", |u| u.app.ui.about = true),
+        ("contributors", |u| {
+            u.app.ui.about = true;
+            u.app.ui.about_tab = crate::dialogs::AboutTab::Contributors;
+        }),
+        ("shortcuts", |u| u.app.ui.shortcuts_panel = true),
+        ("find and replace", |u| u.app.ui.find = Some(Default::default())),
+        ("batch rename", |u| {
+            let ids = u.app.session.selection();
+            u.app.ui.batch_rename = Some(crate::dialogs::BatchRenameUi { ids, start: 1, ..Default::default() });
+        }),
+        ("export", |u| u.app.ui.export_preview = true),
+        ("colour profile", |u| u.app.ui.color_profile = Some(Default::default())),
+        ("actions", |u| u.app.ui.palette = Some(String::new())),
+        ("main menu", |u| u.app.ui.main_menu = true),
+        ("notifications", |u| u.app.ui.notices.set_open(true)),
+        ("plugins", |u| u.app.ui.plugins_window = true),
+        ("home", |u| u.app.ui.home = true),
+        ("board", |u| {
+            u.app.run("file.newBoard", json!({}));
+            u.app.run("board.sticky", json!({"x": 0, "y": 0, "text": "Note"}));
+        }),
+    ];
+    for (state, open) in states {
+        let (mut u, _, rect, _) = full();
+        on(&mut u, &[rect]);
+        open(&mut u);
+        // Popups and windows settle where they are over a few frames.
+        for _ in 0..3 {
+            u.frame(vec![]);
+        }
+        missing.extend(unnamed(state, &tree(&mut u)));
+    }
+    assert!(missing.is_empty(), "{} controls have no name:\n{}", missing.len(), missing.join("\n"));
+}
+
 #[test]
 fn f6_cycles_the_regions_and_lands_on_the_active_tool_and_the_selected_row() {
     let (mut u, ..) = setup();

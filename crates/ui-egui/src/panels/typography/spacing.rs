@@ -54,7 +54,7 @@ pub(super) fn spacing_input(ui: &mut Ui, field: &SpacingField, value: &str, widt
     if ui.data(|d| d.get_temp::<String>(field.id.with("editing")).is_some()) {
         return typed.map(SpacingEdit::Typed);
     }
-    let response = ui.interact(rect, field.id.with("lead"), Sense::drag());
+    let response = ui.interact(rect, field.id.with("lead"), Sense::DRAG);
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }

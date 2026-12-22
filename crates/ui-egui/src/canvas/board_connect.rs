@@ -166,6 +166,7 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
         let (clicked, drag_started, drag_stopped) = area
             .show(ctx, |ui| {
                 let (rect, resp) = ui.allocate_exact_size(vec2(2.0 * RADIUS, 2.0 * RADIUS), Sense::click_and_drag());
+                crate::a11y::button(&resp, tr("Add a connected shape"));
                 let hot = resp.hovered() || resp.dragged();
                 let p = ui.painter();
                 p.circle_filled(rect.center(), RADIUS, if hot { accent } else { t.panel });

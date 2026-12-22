@@ -10,6 +10,12 @@ name = "English"
 
 [ui]
 "Clip" = "Clip"
+"Big nudge" = "Big nudge"
+"Compare before and after" = "Compare before and after"
+"Current time" = "Current time"
+"Gradient stop" = "Gradient stop"
+"Saturation and brightness" = "Saturation and brightness"
+"Small nudge" = "Small nudge"
 "Keyframe" = "Keyframe"
 "Next keyframe" = "Next keyframe"
 "Previous keyframe" = "Previous keyframe"

@@ -138,7 +138,7 @@ fn timer_popup(app: &mut FigApp, anchor: &egui::Response) {
             let id = egui::Id::unique("board_timer_minutes");
             let mut minutes: u32 = ui.data(|d| d.get_temp(id)).unwrap_or(5);
             widgets::label(ui, tr("Minutes"), Tokens::get(ui.ctx()).text_secondary);
-            ui.add(egui::DragValue::new(&mut minutes).range(1..=1440).speed(0.25));
+            crate::a11y::named(ui.add(egui::DragValue::new(&mut minutes).range(1..=1440).speed(0.25)), tr("Minutes"));
             ui.data_mut(|d| d.insert_temp(id, minutes));
             if widgets::button(ui, tr("Start"), true, true).clicked() {
                 start = Some(minutes);
@@ -197,7 +197,7 @@ fn vote_popup(app: &mut FigApp, anchor: &egui::Response) {
         }
         ui.horizontal(|ui| {
             widgets::label(ui, tr("Votes per person"), Tokens::get(ui.ctx()).text_secondary);
-            ui.add(egui::DragValue::new(&mut votes).range(1..=99));
+            crate::a11y::named(ui.add(egui::DragValue::new(&mut votes).range(1..=99)), tr("Votes per person"));
         });
         for (i, (_, label)) in SCOPES.iter().enumerate() {
             // The selection is offered while there is one.

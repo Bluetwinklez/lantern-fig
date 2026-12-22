@@ -790,6 +790,7 @@ fn trigger_rows(app: &mut FigApp, ui: &mut Ui, node: NodeId, k: usize, it: &Inte
                 // The key field, and a menu of controller buttons beside it.
                 let w = (ui.available_width() - PAD_MENU_W - ui.spacing().item_spacing.x).max(40.0);
                 let (r, resp) = ui.allocate_exact_size(vec2(w, FIELD_H), Sense::click());
+                crate::a11y::text(&resp, tr("Click to record a key"), &key);
                 let id = capture_id().with("field");
                 ui.painter().rect_filled(r, CornerRadius::same(5), t.field);
                 if cap {

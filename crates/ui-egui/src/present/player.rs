@@ -58,6 +58,7 @@ pub(super) fn player(p: &mut Presenter, ui: &mut Ui, rect: Rect, now: f64, chrom
         ctx.request_repaint();
     }
     let resp = ui.interact(area, ui.scope_id().with("present_area"), Sense::click_and_drag());
+    crate::a11y::image(&resp, crate::i18n::tr("Prototype"));
     let over = resp.contains_pointer();
     if let Some(l) = layout(p, area, chrome) {
         // The pane only takes the keyboard while the pointer is over it. While a link notice shows

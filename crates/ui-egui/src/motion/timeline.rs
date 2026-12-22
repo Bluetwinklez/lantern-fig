@@ -251,10 +251,10 @@ fn header_row(app: &mut FigApp, ui: &mut Ui, header: Rect, t: &Tokens, settings:
     }
     // Current time and duration fields.
     let time = format!("{:.2}", app.ui.motion.playhead_ms / 1000.0);
-    if let Some(v) = time_field(ui, at(68.0, 38.0, 20.0), "cur", &time, t) {
+    if let Some(v) = time_field(ui, at(68.0, 38.0, 20.0), ("cur", tr("Current time")), &time, t) {
         acts.push(Act::Seek((v * 1000.0).max(0.0) as u32));
     }
-    if let Some(v) = time_field(ui, at(108.0, 38.0, 20.0), "dur", &format!("{:.2}", settings.duration_ms as f64 / 1000.0), t) {
+    if let Some(v) = time_field(ui, at(108.0, 38.0, 20.0), ("dur", tr("Duration")), &format!("{:.2}", settings.duration_ms as f64 / 1000.0), t) {
         // The same ceiling the drag and `TimelineSettings` use: typing a duration the drag can reach
         // must not silently shorten it.
         acts.push(Act::SetDuration((v * 1000.0).clamp(100.0, TimelineSettings::MAX_DURATION_MS as f64) as u32));
@@ -281,7 +281,7 @@ fn header_row(app: &mut FigApp, ui: &mut Ui, header: Rect, t: &Tokens, settings:
 }
 
 /// A small editable time box (seconds). Returns the typed value on Enter or when it loses focus.
-fn time_field(ui: &mut Ui, rect: Rect, key: &str, text: &str, t: &Tokens) -> Option<f64> {
+fn time_field(ui: &mut Ui, rect: Rect, (key, name): (&str, &str), text: &str, t: &Tokens) -> Option<f64> {
     let id = ui.scope_id().with(("motion_time_field", key));
     let mut buf = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| text.to_string());
     ui.painter().rect_filled(rect, CornerRadius::same(4), t.field);
@@ -291,6 +291,7 @@ fn time_field(ui: &mut Ui, rect: Rect, key: &str, text: &str, t: &Tokens) -> Opt
         rect.size() - vec2(8.0, 2.0),
         egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(crate::theme::MIN_FONT_SIZE)).align(egui::Align2::CENTER_TOP).frame(egui::Frame::NONE),
     );
+    a11y::text(&resp, name, &buf);
     let lost = resp.lost_focus();
     if !resp.has_focus() && !lost {
         buf = text.to_string();
@@ -393,7 +394,7 @@ fn duration_handle(app: &mut FigApp, ui: &mut Ui, body: Rect, settings: &Timelin
     // Registered before the rows so every row, keyframe and segment stays on top and keeps its own
     // press — this only fires where nothing else is.
     let lane = Rect::from_min_max(pos2(track_x, body.min.y), pos2(track_right, body.max.y));
-    if ui.interact(lane, ui.scope_id().with("motion_lane"), Sense::click()).clicked() {
+    if ui.interact(lane, ui.scope_id().with("motion_lane"), Sense::CLICK).clicked() {
         acts.push(Act::ClearSelection);
     }
     let scale = pxms(track_x, track_right, settings.duration_ms);
@@ -403,7 +404,7 @@ fn duration_handle(app: &mut FigApp, ui: &mut Ui, body: Rect, settings: &Timelin
     // The handle's grab zone sits at the committed duration's x (before any scroll this frame).
     let grab_x = track_x + TIME_PAD + settings.duration_ms as f32 * scale - app.ui.motion.scroll_x;
     let handle = Rect::from_min_max(pos2(grab_x - 8.0, body.min.y), pos2(grab_x + 8.0, body.max.y));
-    let hresp = ui.interact(handle, ui.scope_id().with("motion_duration_handle"), Sense::drag());
+    let hresp = ui.interact(handle, ui.scope_id().with("motion_duration_handle"), Sense::DRAG);
     if hresp.hovered() || hresp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }

@@ -907,6 +907,13 @@ pub fn button(resp: &Response, tip: &str) {
     });
 }
 
+/// `resp`, named by `label`; the widget keeps its own role and value (an egui number field or
+/// slider whose label is drawn beside it).
+pub fn named(resp: Response, label: &str) -> Response {
+    node(&resp, label, |_| {});
+    resp
+}
+
 /// A button named by `label` as it is: no key is split off (a file name may hold two spaces).
 pub fn named_button(resp: &Response, label: &str) {
     node(resp, label, |n| n.set_role(Role::Button));

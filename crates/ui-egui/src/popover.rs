@@ -196,7 +196,7 @@ impl Popover {
             let (header, _) = ui.allocate_exact_size(vec2(self.width, HEADER_H), Sense::hover());
             let close_rect = Rect::from_min_size(pos2(header.max.x - CLOSE_RIGHT - CLOSE, header.center().y - CLOSE / 2.0), Vec2::splat(CLOSE));
             let handle = Rect::from_min_max(header.min, pos2(close_rect.min.x - 6.0, header.max.y));
-            let drag = ui.interact(handle, self.id.with("drag"), Sense::drag());
+            let drag = ui.interact(handle, self.id.with("drag"), Sense::DRAG);
             let font = semibold(11.0);
             let title = widgets::elide_font(ui, &self.title, (handle.width() - TITLE_LEFT - 8.0).max(0.0), font.clone());
             ui.painter().text(pos2(header.min.x + TITLE_LEFT, header.center().y), Align2::LEFT_CENTER, title, font, header_text(t, dark));

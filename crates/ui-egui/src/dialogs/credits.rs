@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 
 use egui::RichText;
 
+use crate::a11y::Tip as _;
 use crate::i18n::{tr, tr_noop, trf};
 use crate::theme::{Tokens, semibold};
 
@@ -269,7 +270,7 @@ fn contributors_in(ui: &mut egui::Ui, contributors: &[Contributor], total_commit
         }
         ui.separator();
         ui.label(RichText::new(tr("Sort")).color(t.text_secondary));
-        egui::ComboBox::from_id_salt("credits_sort").selected_text(v.key.label().0).show_ui(ui, |ui| {
+        let sort = egui::ComboBox::from_id_salt("credits_sort").selected_text(v.key.label().0).show_ui(ui, |ui| {
             for k in SortKey::ALL {
                 if ui.selectable_label(v.key == k, k.label().0).clicked() {
                     v.key = k;
@@ -277,8 +278,9 @@ fn contributors_in(ui: &mut egui::Ui, contributors: &[Contributor], total_commit
                 }
             }
         });
+        crate::a11y::named(sort.response, tr("Sort"));
         // egui's icon font has these arrows; the UI font (Inter) may not have ▲/▼.
-        if ui.button(if v.ascending { "⏶" } else { "⏷" }).on_hover_text(tr("Reverse the order")).clicked() {
+        if ui.button(if v.ascending { "⏶" } else { "⏷" }).tip(tr("Reverse the order")).clicked() {
             v.ascending = !v.ascending;
         }
         ui.separator();

@@ -133,6 +133,7 @@ fn animations_body(app: &mut FigApp, ui: &mut Ui, layer: NodeId, t: &Tokens) {
             };
             ui.painter().rect_filled(r, CornerRadius::same(5), bg);
             let label = format!("{} · {}", tr(c.kind.name()), c.mode.label(c.kind));
+            crate::a11y::toggle(&resp, &label, selected);
             ui.painter().text(pos2(r.min.x + 8.0, r.center().y), Align2::LEFT_CENTER, &label, regular(10.0), t.text);
             let eye = Rect::from_center_size(pos2(r.max.x - 46.0, r.center().y), vec2(20.0, 20.0));
             let eye_icon = if c.visible { Icon::Eye } else { Icon::EyeOff };
@@ -296,6 +297,7 @@ fn diamond(app: &mut FigApp, ui: &mut Ui, layer: NodeId, prop: AnimProperty, t: 
     // what pushed the diamond out of line with the fields beside it.
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
     let resp = resp.on_hover_text(if on { tr("Remove keyframe") } else { tr("Add keyframe") });
+    crate::a11y::toggle(&resp, if on { tr("Remove keyframe") } else { tr("Add keyframe") }, on);
     let c = rect.center();
     // The keyed state gets the selected fill, hover its own: the button reads like any other cell.
     if on {

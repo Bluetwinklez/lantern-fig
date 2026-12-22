@@ -76,7 +76,7 @@ impl ListDrag {
     /// Item `index` (model order) was laid out with its main row at `header`, covering `extent`
     /// (the header plus anything open under it). Its grip starts a drag carrying `label`.
     pub fn row(&mut self, ui: &mut Ui, index: usize, header: Rect, extent: Rect, label: impl FnOnce() -> String) {
-        self.grip_row(ui, index, header, extent, Sense::drag(), label);
+        self.grip_row(ui, index, header, extent, Sense::DRAG, label);
     }
 
     /// [`Self::row`] whose grip also takes a click, the way a click beside the row's fields
