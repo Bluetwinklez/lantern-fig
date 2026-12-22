@@ -1444,6 +1444,18 @@ impl ExportSize {
         }
     }
 
+    /// Whether a `w` × `h` box is too small for this size: enlarged [`MAX_SCALE`](Self::MAX_SCALE)
+    /// times, it stays below it.
+    pub fn limited_for(self, w: f64, h: f64) -> bool {
+        let wanted = match self {
+            ExportSize::Scale { value } => value,
+            ExportSize::Width { value } if w > 0.0 => value / w,
+            ExportSize::Height { value } if h > 0.0 => value / h,
+            _ => 1.0,
+        };
+        wanted > Self::MAX_SCALE
+    }
+
     /// The scale that gives a `w` × `h` box this size (1 for an empty box).
     pub fn scale_for(self, w: f64, h: f64) -> f64 {
         let s = match self {

@@ -536,8 +536,6 @@ pub(crate) fn export_files(app: &mut FigApp, mut params: Value) {
 pub(crate) struct ExportFlight {
     reply: std::sync::mpsc::Receiver<lantern_fig_engine::Result<Value>>,
     progress: std::sync::Arc<std::sync::Mutex<(usize, usize)>>,
-    uid: u64,
-    revision: u64,
     layout: bool,
     /// A single `file.export` (not a batch): its result is toasted as one file.
     single: bool,
@@ -552,8 +550,9 @@ fn start_single_export(app: &mut FigApp, ctx: &egui::Context, params: Value) {
         app.toast(tr("An export is already running."));
         return;
     }
-    let Ok(ds) = app.session.ds() else { return };
-    let (uid, revision) = (ds.uid, ds.revision);
+    if app.session.ds().is_err() {
+        return;
+    }
     let job = match lantern_fig_engine::cmd::file::PreparedExport::prepare(&app.session, &params) {
         Ok(job) => job,
         Err(error) => return app.failed("file.export", &error),
@@ -563,7 +562,7 @@ fn start_single_export(app: &mut FigApp, ctx: &egui::Context, params: Value) {
     match crate::control_async::spawn_file_job("lantern-fig-export", ctx, roots, move || job.run()) {
         Ok(reply) => {
             let progress = std::sync::Arc::new(std::sync::Mutex::new((0, 0)));
-            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout: false, single: true, cancel });
+            app.ui.export_flight = Some(ExportFlight { reply, progress, layout: false, single: true, cancel });
             ctx.request_repaint();
         }
         Err(error) => app.show_error(error.to_string()),
@@ -575,8 +574,9 @@ fn start_export(app: &mut FigApp, ctx: &egui::Context, params: Value, layout: bo
     if app.ui.export_flight.is_some() {
         return;
     }
-    let Ok(ds) = app.session.ds() else { return };
-    let (uid, revision) = (ds.uid, ds.revision);
+    if app.session.ds().is_err() {
+        return;
+    }
     let batch = match lantern_fig_engine::cmd::file::BatchExport::prepare(&app.session, &params) {
         Ok(batch) => batch,
         Err(error) => return app.failed("file.exportLayers", &error),
@@ -597,7 +597,7 @@ fn start_export(app: &mut FigApp, ctx: &egui::Context, params: Value, layout: bo
     });
     match reply {
         Ok(reply) => {
-            app.ui.export_flight = Some(ExportFlight { reply, progress, uid, revision, layout, single: false, cancel });
+            app.ui.export_flight = Some(ExportFlight { reply, progress, layout, single: false, cancel });
             ctx.request_repaint();
         }
         Err(error) => app.show_error(error.to_string()),
@@ -610,11 +610,8 @@ pub(crate) fn export_progress(app: &mut FigApp, ctx: &egui::Context) {
     let Some(flight) = app.ui.export_flight.take() else { return };
     match flight.reply.try_recv() {
         Ok(Ok(result)) if flight.single => single_exported(app, &result),
-        Ok(Ok(result)) => {
-            if app.session.docs.iter().any(|d| d.uid == flight.uid && d.revision == flight.revision) {
-                exported_toast(app, &result, flight.layout);
-            }
-        }
+        // Also when the file was edited or closed meanwhile: the files were written.
+        Ok(Ok(result)) => exported_toast(app, &result, flight.layout),
         Ok(Err(lantern_fig_engine::EngineError::Other(why))) if why == lantern_fig_engine::cmd::file::EXPORT_CANCELLED => {
             app.toast(tr("Export cancelled"));
         }
@@ -644,7 +641,7 @@ pub(crate) fn export_progress(app: &mut FigApp, ctx: &egui::Context) {
 fn exported_toast(app: &mut FigApp, r: &Value, layout: bool) {
     let files = r["files"].as_array().map_or(&[][..], Vec::as_slice);
     let left_out = if layout { r["skipped"].as_u64().unwrap_or(0) as usize } else { 0 };
-    let changed = files.iter().any(|f| f["warnings"].as_array().is_some_and(|w| !w.is_empty()));
+    let changed = files.iter().any(|f| !f["limitedTo"].is_null() || f["warnings"].as_array().is_some_and(|w| !w.is_empty()));
     app.toast(if left_out > 0 {
         trn("{n} layers were left out: too many files for one export", left_out, &[])
     } else if changed {
@@ -691,6 +688,11 @@ fn single_exported(app: &mut FigApp, r: &Value) {
         return crate::dialogs::fig_exported(app, r);
     }
     let name = r["path"].as_str().and_then(|p| std::path::Path::new(p).file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    if let Some(size) = r["limitedTo"].as_object() {
+        let side = |key: &str| size.get(key).and_then(Value::as_u64).unwrap_or_default();
+        let pixels = format!("{} × {}", side("width"), side("height"));
+        return app.toast(trf("Exported {name} at {size} pixels: the layer is too small for the size asked for", &[("name", &name), ("size", &pixels)]));
+    }
     // Android Vector Drawables say what they changed or left out.
     app.toast(match r["warnings"].as_array().map_or(0, Vec::len) {
         0 => trf("Exported {name}", &[("name", &name)]),

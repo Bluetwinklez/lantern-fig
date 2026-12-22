@@ -131,6 +131,8 @@ pub struct Nav {
     shown: Option<u64>,
     /// A file opened or came to the front, and its canvas has yet to ask for the keyboard.
     wants_canvas: bool,
+    /// Frames asked for in a row while the focused control wasn't drawn.
+    awaited: u8,
     /// What had the keyboard as the last frame ended; the outer none is a last frame with no
     /// regions (the home screen, the presenter).
     focus_at_end: Option<Option<Id>>,
@@ -575,6 +577,9 @@ pub fn end(app: &mut FigApp, ctx: &Context) {
     }
 }
 
+/// Frames drawn for a control that has the keyboard and isn't drawn yet.
+const MOST_AWAITED: u8 = 10;
+
 /// The canvas asks for the keyboard when its file opened or came to the front, and while nothing has
 /// it in a mode that needs Tab. It waits for a
 /// dialog, menu or popup to close, and leaves the keyboard with a text field and with a floating
@@ -595,9 +600,14 @@ fn focus_canvas(app: &mut FigApp, ctx: &Context) {
     let layer = focused.map(|id| ctx.viewport(|v| v.this_pass.widgets.get(id).map(|w| w.layer_id)));
     // A field that takes the keyboard as it opens is drawn in the next pass.
     if layer == Some(None) {
-        ctx.request_repaint();
+        // One that never shows again doesn't keep the window drawing.
+        if app.ui.nav.awaited < MOST_AWAITED {
+            app.ui.nav.awaited += 1;
+            ctx.request_repaint();
+        }
         return;
     }
+    app.ui.nav.awaited = 0;
     app.ui.nav.wants_canvas = false;
     if !ctx.text_edit_focused() && layer.flatten().is_none_or(|l| l == LayerId::background()) {
         ctx.memory_mut(|m| m.request_focus(canvas));

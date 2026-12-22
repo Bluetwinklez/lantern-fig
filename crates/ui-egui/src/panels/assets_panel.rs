@@ -659,7 +659,8 @@ fn render_thumbs(ui: &Ui, w: f32, thumbs: &mut Thumbs, wanted: &[(Source, NodeId
 /// enabled-library assets with reused thumbnails, and dispatch place, style, hide, toggle
 /// and drag actions.
 pub fn show(app: &mut FigApp, ui: &mut Ui) {
-    if app.session.doc().is_ok_and(|d| !d.libraries.enabled.is_empty()) {
+    // (Not in the background: a window that gets the focus draws, and reads them then.)
+    if ui.input(|i| i.focused) && app.session.doc().is_ok_and(|d| !d.libraries.enabled.is_empty()) {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(LIBRARY_REFRESH));
     }
     if app.ui.libraries {

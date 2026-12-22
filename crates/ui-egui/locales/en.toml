@@ -9,6 +9,8 @@
 name = "English"
 
 [ui]
+"Exported {name} at {size} pixels: the layer is too small for the size asked for" = "Exported {name} at {size} pixels: the layer is too small for the size asked for"
+"The canvas can't be drawn: {error}" = "The canvas can't be drawn: {error}"
 "Clip" = "Clip"
 "Big nudge" = "Big nudge"
 "Compare before and after" = "Compare before and after"

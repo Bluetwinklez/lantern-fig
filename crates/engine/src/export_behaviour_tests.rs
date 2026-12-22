@@ -587,3 +587,15 @@ fn a_raster_export_past_the_side_limit_names_the_limit_and_the_size() {
         assert!(s.execute("file.export", &json!({"ids": [f], "format": format})).is_ok(), "{format} has no side limit");
     }
 }
+
+#[test]
+fn an_export_size_a_tiny_layer_cannot_reach_is_reported() {
+    let mut s = Session::new();
+    let id = s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 0.5, "height": 0.25})).unwrap()["id"].clone();
+    let r = s.execute("file.export", &json!({"ids": [id], "format": "png", "size": "512w"})).unwrap();
+    assert_eq!((&r["limitedTo"]["width"], &r["limitedTo"]["maxScale"]), (&json!(32), &json!(64.0)), "not a smaller file without a word: {r}");
+    let r = s.execute("file.export", &json!({"ids": [id], "format": "png", "size": "16w"})).unwrap();
+    assert!(r.get("limitedTo").is_none());
+    let r = s.execute("file.export", &json!({"ids": [id], "format": "svg", "size": "512w"})).unwrap();
+    assert!(r.get("limitedTo").is_none(), "vector formats have no pixels");
+}

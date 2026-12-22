@@ -387,7 +387,23 @@ fn run(job: Job) -> Reply {
     }
 }
 
-/// Reads files on a thread of its own (on the web, where there are no files to read, in place).
+/// How many recent files are read at once: one on a drive that doesn't answer holds up a reader,
+/// not the others.
+#[cfg(not(target_arch = "wasm32"))]
+const READERS: usize = 4;
+
+/// [`run`], answering even when reading the file panics: the card shows what is known without it
+/// instead of waiting for good.
+#[cfg(not(target_arch = "wasm32"))]
+fn answer(job: Job) -> Reply {
+    let failed = match &job {
+        Job::Stat(path) => Reply::Stat(path.clone(), Stat { exists: true, modified: None, created: None }),
+        Job::Preview(path, modified) => Reply::Preview(path.clone(), *modified, Preview::default()),
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job))).unwrap_or(failed)
+}
+
+/// Reads files on threads of its own (on the web, where there are no files to read, in place).
 struct Loader {
     #[cfg(not(target_arch = "wasm32"))]
     thread: Option<(std::sync::mpsc::Sender<Job>, std::sync::mpsc::Receiver<Reply>)>,
@@ -401,25 +417,26 @@ impl Loader {
         {
             let (tx, jobs) = std::sync::mpsc::channel::<Job>();
             let (done_tx, rx) = std::sync::mpsc::channel::<Reply>();
-            let ctx = ctx.clone();
-            let spawned = std::thread::Builder::new().name("lantern-fig-recents".into()).spawn(move || {
-                while let Ok(job) = jobs.recv() {
-                    let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job)));
-                    if let Ok(reply) = reply
-                        && done_tx.send(reply).is_err()
-                    {
-                        break;
+            let jobs = std::sync::Arc::new(std::sync::Mutex::new(jobs));
+            let mut readers = 0;
+            for _ in 0..READERS {
+                let (ctx, jobs, done_tx) = (ctx.clone(), jobs.clone(), done_tx.clone());
+                let next = move || jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).recv();
+                let spawned = std::thread::Builder::new().name("lantern-fig-recents".into()).spawn(move || {
+                    while let Ok(job) = next() {
+                        if done_tx.send(answer(job)).is_err() {
+                            break;
+                        }
+                        ctx.request_repaint();
                     }
-                    ctx.request_repaint();
+                });
+                match spawned {
+                    Ok(_) => readers += 1,
+                    Err(e) => log::warn!("recent files: a reader thread didn't start: {e}"),
                 }
-            });
-            let thread = match spawned {
-                Ok(_) => Some((tx, rx)),
-                Err(e) => {
-                    log::warn!("recent files: no reader thread ({e}); reading in place");
-                    None
-                }
-            };
+            }
+            // Without any reader the files are read in place.
+            let thread = (readers > 0).then_some((tx, rx));
             Loader { thread, done: Vec::new() }
         }
         #[cfg(target_arch = "wasm32")]
@@ -465,7 +482,10 @@ impl Recents {
         }
         self.drawn = pass;
         self.focused = focused;
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(RECHECK_SECS));
+        // Nobody is looking at a window in the background: it looks again when it gets the focus.
+        if focused {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(RECHECK_SECS));
+        }
         let loader = self.loader.get_or_insert_with(|| Loader::new(ctx));
         for reply in loader.poll() {
             match reply {
@@ -1008,6 +1028,24 @@ fn list(ui: &mut Ui, t: &Tokens, recents: &mut Recents, files: &[Shown], now: u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_file_asked_about_is_answered_whichever_reader_takes_it() {
+        let mut loader = Loader::new(&egui::Context::default());
+        for i in 0..20 {
+            loader.submit(Job::Stat(format!("no-such-folder/{i}.lfig")));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut answered = 0;
+        while answered < 20 {
+            assert!(std::time::Instant::now() < deadline, "{answered} of 20 answered");
+            for reply in loader.poll() {
+                assert!(matches!(reply, Reply::Stat(_, stat) if !stat.exists));
+                answered += 1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
 
     /// `date` keeps the exact "Mon D, YYYY" (UTC) output the hand-rolled days-from-civil code
     /// produced. With no catalog loaded the month and format strings pass through in English.

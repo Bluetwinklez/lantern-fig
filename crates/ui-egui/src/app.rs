@@ -444,6 +444,10 @@ impl FigApp {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
             let worker = self.worker.take();
             let mut worker = worker.unwrap_or_else(|| render_worker::Worker::new(ctx.clone()));
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(why) = worker.failed.take() {
+                self.show_error(i18n::trf("The canvas can't be drawn: {error}", &[("error", &why)]));
+            }
             canvas::show(self, ui, &mut worker);
             // The strip the floating bottom toolbar covers, for Zoom to selection (0 when it's hidden).
             let inset =

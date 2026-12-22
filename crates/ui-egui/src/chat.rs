@@ -375,6 +375,8 @@ pub struct Chat {
     conv_key: Option<String>,
     /// The document's conversations, listed when the history menu opens.
     pub(crate) past: Vec<PastChat>,
+    /// They are being listed on a worker.
+    listing: Option<Receiver<Vec<PastChat>>>,
 }
 
 impl Chat {
@@ -692,29 +694,28 @@ impl Chat {
         self.switch_conversation(format!("{doc}-{stamp}"));
     }
 
-    /// This document's conversations, newest first.
-    pub(crate) fn list_conversations(&mut self) {
-        self.past.clear();
-        let (Some(dir), Some(doc)) = (self.chats_dir.clone(), self.doc_key.clone()) else { return };
-        let Ok(read) = std::fs::read_dir(&dir) else { return };
+    /// This document's conversations, newest first. They are read on a worker ([`Self::poll`] takes
+    /// the list; the last one shows meanwhile).
+    fn list_conversations(&mut self, ctx: &egui::Context) {
+        let (Some(dir), Some(doc)) = (self.chats_dir.clone(), self.doc_key.clone()) else { return self.past.clear() };
         let current = self.conv();
-        let mut found: Vec<(std::time::SystemTime, PastChat)> = Vec::new();
-        for e in read.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let Some(key) = name.strip_suffix(".ui.json") else { continue };
-            let ours = key == doc || key.strip_prefix(&doc).and_then(|r| r.strip_prefix('-')).is_some_and(|r| r.chars().all(|c| c.is_ascii_digit()));
-            if !ours {
-                continue;
-            }
-            let entries =
-                std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<EntriesFile>(&b).ok()).map(|f| f.entries).unwrap_or_default();
-            let Some(first) = entries.iter().find_map(|e| if let Entry::User(t) = e { Some(t.clone()) } else { None }) else { continue };
-            let when = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-            let title: String = first.lines().next().unwrap_or("").chars().take(60).collect();
-            found.push((when, PastChat { key: key.to_string(), title, current: current.as_deref() == Some(key) }));
+        let (tx, rx) = channel();
+        let (repaint, viewport) = (ctx.clone(), ctx.viewport_id());
+        let read = move || {
+            let _ = tx.send(conversations(&dir, &doc, current.as_deref()));
+            repaint.request_repaint_of(viewport);
+        };
+        match std::thread::Builder::new().name("lantern-fig-chats".into()).spawn(read) {
+            Ok(_) => self.listing = Some(rx),
+            Err(e) => log::warn!("chat history: {e}"),
         }
-        found.sort_by_key(|f| std::cmp::Reverse(f.0));
-        self.past = found.into_iter().map(|(_, p)| p).collect();
+    }
+
+    /// Test hook: list the conversations and wait for them.
+    #[cfg(test)]
+    pub(crate) fn list_conversations_now(&mut self) {
+        self.list_conversations(&egui::Context::default());
+        self.past = self.listing.take().map(|rx| rx.recv().unwrap()).unwrap_or_default();
     }
 
     /// Forget conversation `key` of this document.
@@ -750,6 +751,8 @@ impl Chat {
         self.save_entries();
         self.park_queue();
         self.doc_key = key;
+        self.past.clear();
+        self.listing = None;
         // The document may have moved on to a newer conversation.
         self.conv_key = self
             .current_path()
@@ -859,6 +862,8 @@ impl Chat {
     pub(crate) fn pick_mention(&mut self, ctx: &egui::Context, i: usize) {
         let (Some((at, query)), Some(hit)) = (self.mention.take(), self.mention_hits.get(i).cloned()) else { return };
         let chars: Vec<char> = self.draft.chars().collect();
+        // The draft can have become shorter since the @ was typed.
+        let at = at.min(chars.len());
         let end = (at + 1 + query.chars().count()).min(chars.len());
         let inserted = format!("@{} ", hit.layer.name);
         let mut text: String = chars[..at].iter().collect();
@@ -887,6 +892,7 @@ impl Chat {
             return;
         };
         let chars: Vec<char> = self.draft.chars().collect();
+        let at = at.min(chars.len());
         let end = (at + 1 + query.chars().count()).min(chars.len());
         let mut text: String = chars[..at].iter().collect();
         text.extend(chars[end..].iter().skip_while(|c| **c == ' '));
@@ -1258,6 +1264,11 @@ impl Chat {
 
     /// Answers that arrived from background checks.
     fn poll(&mut self) {
+        match self.listing.as_ref().map(Receiver::try_recv) {
+            Some(Ok(past)) => (self.past, self.listing) = (past, None),
+            Some(Err(TryRecvError::Disconnected)) => self.listing = None,
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
         if let Some(rx) = &self.cli_check {
             match rx.try_recv() {
                 Ok(found) => {
@@ -1358,7 +1369,7 @@ impl Chat {
                 }
                 let history = icon_response(ui, icons::Icon::Clock, tr("Chat history"));
                 if history.clicked() {
-                    self.list_conversations();
+                    self.list_conversations(ui.ctx());
                 }
                 crate::right::menu_popup(&history).show(|ui| {
                     ui.set_min_width(220.0);
@@ -3188,6 +3199,26 @@ fn refresh_selection(app: &mut FigApp) {
             .collect(),
         Err(_) => Vec::new(),
     };
+}
+
+/// The conversations kept in `dir` for document `doc`, newest first; `current` is on screen.
+fn conversations(dir: &Path, doc: &str, current: Option<&str>) -> Vec<PastChat> {
+    let mut found: Vec<(std::time::SystemTime, PastChat)> = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(key) = name.strip_suffix(".ui.json") else { continue };
+        let ours = key == doc || key.strip_prefix(doc).and_then(|r| r.strip_prefix('-')).is_some_and(|r| r.chars().all(|c| c.is_ascii_digit()));
+        if !ours {
+            continue;
+        }
+        let entries = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<EntriesFile>(&b).ok()).map(|f| f.entries).unwrap_or_default();
+        let Some(first) = entries.iter().find_map(|e| if let Entry::User(t) = e { Some(t.clone()) } else { None }) else { continue };
+        let when = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        let title: String = first.lines().next().unwrap_or("").chars().take(60).collect();
+        found.push((when, PastChat { key: key.to_string(), title, current: current == Some(key) }));
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    found.into_iter().map(|(_, p)| p).collect()
 }
 
 /// An image ready to go with a request.

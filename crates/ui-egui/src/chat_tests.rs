@@ -196,7 +196,7 @@ fn a_new_chat_keeps_the_last_one_in_the_history_and_it_opens_again() {
     chat.entries.push(Entry::User("second request".into()));
     chat.save_entries();
     chat.queue.push("typed while it worked".into());
-    chat.list_conversations();
+    chat.list_conversations_now();
     let titles: Vec<&str> = chat.past.iter().map(|p| p.title.as_str()).collect();
     assert!(titles.contains(&"first request") && titles.contains(&"second request"), "{titles:?}");
     let first = chat.past.iter().find(|p| p.title == "first request").map(|p| p.key.clone()).expect("the first chat is listed");

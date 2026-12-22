@@ -656,6 +656,33 @@ fn guarded(retained: &mut Retained, f: impl FnOnce(&mut Retained) -> Option<Done
     }
 }
 
+/// Whether the watchdog is at work, for the render thread to wait on without polling.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Busy {
+    on: std::sync::Mutex<bool>,
+    done: std::sync::Condvar,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Busy {
+    fn set(&self, on: bool) {
+        *self.on.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = on;
+        if !on {
+            self.done.notify_all();
+        }
+    }
+
+    fn get(&self) -> bool {
+        *self.on.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn wait(&self) {
+        let on = self.on.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        drop(self.done.wait_while(on, |on| *on).unwrap_or_else(std::sync::PoisonError::into_inner));
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Worker {
     tx: std::sync::mpsc::Sender<(u64, Job)>,
@@ -666,7 +693,9 @@ pub struct Worker {
     /// woken for it.
     finished: Arc<std::sync::atomic::AtomicU64>,
     /// The watchdog is drawing a late preview, or has one to hand over and wake the UI for.
-    previewing: Arc<std::sync::atomic::AtomicBool>,
+    previewing: Arc<Busy>,
+    /// Why nothing can be drawn (the render thread didn't start), until the window said so.
+    pub failed: Option<String>,
     /// The images around the view ([`Surround`]) from their thread.
     surround_rx: std::sync::mpsc::Receiver<Done>,
     /// The newest request handed to the surround thread, and the newest it is done with (its image
@@ -693,7 +722,7 @@ impl Worker {
         let (watch, watched) = std::sync::mpsc::channel::<(u64, Job, std::time::Instant)>();
         let refined = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let refined_seen = refined.clone();
-        let previewing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let previewing = Arc::new(Busy::default());
         let busy = previewing.clone();
         let watchdog_busy = previewing.clone();
         let (late_tx, late_rx) = std::sync::mpsc::channel::<(u64, u64, NodeId, View)>();
@@ -714,7 +743,7 @@ impl Worker {
                     // Busy from before it looks at the render until its preview is handed over and the
                     // UI woken, so `in_flight` holds until then: once the full render is done (stored
                     // before the render thread's `finished`), this sees it and hands over nothing.
-                    busy.store(true, std::sync::atomic::Ordering::SeqCst);
+                    busy.set(true);
                     let still_rendering = || refined_seen.load(std::sync::atomic::Ordering::SeqCst) < seq;
                     let mut sent = true;
                     if still_rendering()
@@ -725,7 +754,7 @@ impl Worker {
                         sent = preview_tx.send(answering(d, seq)).is_ok();
                         preview_ctx.request_repaint_of(viewport);
                     }
-                    busy.store(false, std::sync::atomic::Ordering::SeqCst);
+                    busy.set(false);
                     if !sent {
                         break;
                     }
@@ -796,9 +825,7 @@ impl Worker {
                 let done = renders.refine(&job);
                 refined.store(seq, std::sync::atomic::Ordering::SeqCst);
                 if done.is_none() {
-                    while watchdog_busy.load(std::sync::atomic::Ordering::SeqCst) {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
+                    watchdog_busy.wait();
                 }
                 for (shown_for, uid, page, view) in late_rx.try_iter() {
                     if shown_for == seq && done.is_none() {
@@ -824,10 +851,11 @@ impl Worker {
                 done_with.store(seq, std::sync::atomic::Ordering::SeqCst);
             }
         });
-        if let Err(e) = spawned {
+        let failed = spawned.err().map(|e| e.to_string());
+        if let Some(e) = &failed {
             log::error!("render thread: {e}");
         }
-        Self { tx, rx, submitted: 0, finished, previewing, surround_rx, surround_asked, surround_done }
+        Self { tx, rx, submitted: 0, finished, previewing, failed, surround_rx, surround_asked, surround_done }
     }
 
     pub fn submit(&mut self, job: Job) {
@@ -842,7 +870,7 @@ impl Worker {
     pub fn in_flight(&self) -> bool {
         use std::sync::atomic::Ordering::SeqCst;
         self.finished.load(SeqCst) < self.submitted
-            || self.previewing.load(SeqCst)
+            || self.previewing.get()
             || self.surround_done.load(SeqCst) < self.surround_asked.load(SeqCst)
     }
 

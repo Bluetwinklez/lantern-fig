@@ -12,6 +12,8 @@
 name = "Türkçe"
 
 [ui]
+"Exported {name} at {size} pixels: the layer is too small for the size asked for" = "{name} {size} piksel olarak dışa aktarıldı: katman istenen boyut için çok küçük"
+"The canvas can't be drawn: {error}" = "Tuval çizilemiyor: {error}"
 "High contrast" = "Yüksek karşıtlık"
 "Big nudge" = "Büyük itme"
 "Small nudge" = "Küçük itme"

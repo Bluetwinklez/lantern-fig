@@ -169,6 +169,11 @@ fn export_document(doc: &Document, ids: &[NodeId], p: &Value, cancel: Option<&st
     if format == ExportFormat::VectorDrawable {
         out["warnings"] = json!(warnings);
     }
+    if size_param(cmd, p)?.is_some()
+        && let Some(limited) = limited_size(doc, ids, &setting)
+    {
+        out["limitedTo"] = limited;
+    }
     Ok(out)
 }
 
@@ -213,6 +218,18 @@ pub fn export_scale(doc: &Document, ids: &[NodeId], setting: &ExportSetting) -> 
         return 1.0;
     }
     export_area(doc, ids, setting).map_or(1.0, |b| setting.size.scale_for(b.width(), b.height()))
+}
+
+/// The pixels a raster export of `ids` comes to when `setting`'s size asks for more than a layer is
+/// ever enlarged ([`ExportSize::MAX_SCALE`]): the answer says so instead of a smaller file without a
+/// word.
+fn limited_size(doc: &Document, ids: &[NodeId], setting: &ExportSetting) -> Option<Value> {
+    if setting.format.is_vector() {
+        return None;
+    }
+    let b = export_area(doc, ids, setting).filter(|b| setting.size.limited_for(b.width(), b.height()))?;
+    let side = |points: f64| (points * ExportSize::MAX_SCALE).round().max(1.0) as u64;
+    Some(json!({"width": side(b.width()), "height": side(b.height()), "maxScale": ExportSize::MAX_SCALE}))
 }
 
 /// `e` with the `size` ("2x", "512w", "512h" or `{by, value}`), `suffix`, `format` and the
@@ -518,6 +535,9 @@ fn export_layers_for(
         let mut f = json!({"name": job.file, "id": job.id, "bytes": bytes.len()});
         if setting.format == ExportFormat::VectorDrawable {
             f["warnings"] = json!(warnings);
+        }
+        if let Some(limited) = limited_size(doc, &[job.id], &setting) {
+            f["limitedTo"] = limited;
         }
         deliver(dir.as_deref(), zip, &mut members, &job.file, bytes, &mut f)?;
         files.push(f);

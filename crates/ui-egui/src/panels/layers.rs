@@ -901,7 +901,7 @@ fn listed_rows(doc: &Document, page: NodeId, expanded: &BTreeSet<NodeId>, filter
     if filter.is_empty() {
         collect(doc, page, 0, false, false, expanded, &mut rows);
     } else {
-        matching(doc, page, filter, &mut rows);
+        matching(doc, page, filter, (false, false), &mut rows);
     }
     rows
 }
@@ -936,19 +936,19 @@ fn collect(doc: &Document, id: NodeId, depth: usize, dimmed: bool, locked: bool,
     }
 }
 
-/// Layers whose name contains `q` (lowercase), in panel order as a flat list.
-fn matching(doc: &Document, id: NodeId, q: &str, out: &mut Vec<Row>) {
+/// Layers whose name contains `q` (lowercase), in panel order as a flat list. `dimmed` and
+/// `locked`: what the layers around `id` make its rows.
+fn matching(doc: &Document, id: NodeId, q: &str, (dimmed, locked): (bool, bool), out: &mut Vec<Row>) {
     let Some(n) = doc.node(id) else { return };
+    let above = (!n.is_page() && hides_children(n, dimmed), !n.is_page() && (locked || n.locked));
     for c in panel_children(n) {
         let Some(cn) = doc.node(*c) else { continue };
         let name = if cn.name.is_empty() { cn.kind.label() } else { cn.name.as_str() };
         if name.to_lowercase().contains(q) {
-            let above: Vec<&lantern_fig_doc::Node> = doc.ancestors(*c).iter().filter_map(|a| doc.node(*a)).filter(|a| !a.is_page()).collect();
-            let dimmed = above.iter().any(|a| hides_children(a, false));
-            out.push(Row { id: *c, depth: 0, has_kids: false, dimmed, locked_above: above.iter().any(|a| a.locked) });
+            out.push(Row { id: *c, depth: 0, has_kids: false, dimmed: above.0, locked_above: above.1 });
         }
         if out.len() < 5000 {
-            matching(doc, *c, q, out);
+            matching(doc, *c, q, above, out);
         }
     }
 }
@@ -1701,10 +1701,10 @@ fn layers(app: &mut FigApp, ui: &mut Ui) {
                 && (doc.ancestors(row.id).iter().any(|a| moving.contains(a))
                     || n.parent.is_some_and(|p| lantern_fig_engine::components::structure_locked(&doc, p)));
             if dragging.is_some()
-                && !blocked(row.id)
                 && let Some(p) = ui.input(|i| i.pointer.hover_pos())
                 && r.contains(p)
                 && clip.contains(p)
+                && !blocked(row.id)
             {
                 let collapsed = row.has_kids && !app.ui.expanded.contains(&row.id);
                 let (zone, open, released) = drop_zone(ui, p, [r, rr], x0, row.id, collapsed, n);
@@ -1792,4 +1792,34 @@ fn layers(app: &mut FigApp, ui: &mut Ui) {
         select_clicked(app, &list, &sel, id, m);
     }
     let _ = Color32::TRANSPARENT;
+}
+
+#[cfg(test)]
+mod matching_tests {
+    use super::*;
+
+    /// What a layer's ancestors make its row, handed down as the list is walked, is what asking for
+    /// each match's ancestors gives.
+    #[test]
+    fn matches_are_dimmed_and_locked_by_the_layers_around_them() {
+        let mut doc = Document::new("filter");
+        let page = doc.first_page().unwrap();
+        let mut parent = page;
+        for i in 0..6 {
+            let frame = doc.create(parent, NodeKind::Frame, &format!("Card {i}"), 0.0, 0.0, 10.0, 10.0).unwrap();
+            doc.create(parent, NodeKind::Rectangle, "Card side", 0.0, 0.0, 5.0, 5.0).unwrap();
+            let n = doc.node_mut(frame).unwrap();
+            (n.visible, n.locked) = (i != 2, i == 4);
+            parent = frame;
+        }
+        let mut rows = Vec::new();
+        matching(&doc, page, "card", (false, false), &mut rows);
+        assert_eq!(rows.len(), 12);
+        for row in rows {
+            let above: Vec<&lantern_fig_doc::Node> =
+                doc.ancestors(row.id).iter().filter_map(|a| doc.node(*a)).filter(|a| !a.is_page()).collect();
+            assert_eq!(row.dimmed, above.iter().any(|a| hides_children(a, false)));
+            assert_eq!(row.locked_above, above.iter().any(|a| a.locked));
+        }
+    }
 }
