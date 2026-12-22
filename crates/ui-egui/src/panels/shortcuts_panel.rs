@@ -334,7 +334,6 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     crate::dialogs::window(tr("Keyboard shortcuts"), ctx).anchor(Align2::CENTER_BOTTOM, vec2(0.0, -16.0)).title_bar(false).show(ctx, |ui| {
         ui.set_width(width);
         ui.horizontal(|ui| {
-            crate::dialogs::tab_strip(ui, &t, &Group::ALL, |g| tr(g.label()), &mut app.ui.shortcuts_tab);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::widgets::icon_button(ui, crate::icons::Icon::Close, tr("Close")) {
                     open = false;
@@ -347,6 +346,13 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
                     app.ui.shortcut_rebind = None;
                     app.toast(tr("Shortcuts reset to their defaults"));
                 }
+                // The tabs get what the buttons leave and scroll sideways when a language's names
+                // are longer than that, rather than running under them.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    egui::ScrollArea::horizontal().id_salt("shortcut_tabs").auto_shrink([false, true]).show(ui, |ui| {
+                        crate::dialogs::tab_strip(ui, &t, &Group::ALL, |g| tr(g.label()), &mut app.ui.shortcuts_tab);
+                    });
+                });
             });
         });
         ui.add_space(10.0);

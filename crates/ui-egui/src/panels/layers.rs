@@ -142,8 +142,14 @@ pub fn rail(app: &mut FigApp, ui: &mut Ui) -> bool {
             ui.painter().rect_filled(ir, CornerRadius::same(6), t.hover);
         }
         icons::paint(ui.painter(), Rect::from_center_size(ir.center(), Vec2::splat(RAIL_ICON)), icon, if active { t.accent_text } else { t.icon });
-        let shown = crate::widgets::elide_font(ui, label, (r.width() - 6.0).max(0.0), regular(10.0));
-        ui.painter().text(pos2(r.center().x, y + 46.0), Align2::CENTER_CENTER, shown, regular(10.0), t.text);
+        // A long word (Turkish "Değişkenler") steps down in size before it is cut.
+        let room = (r.width() - 6.0).max(0.0);
+        let size = [10.0, 9.0, 8.0]
+            .into_iter()
+            .find(|&s| ui.painter().layout_no_wrap(label.to_string(), regular(s), t.text).size().x <= room)
+            .unwrap_or(8.0);
+        let shown = crate::widgets::elide_font(ui, label, room, regular(size));
+        ui.painter().text(pos2(r.center().x, y + 46.0), Align2::CENTER_CENTER, shown, regular(size), t.text);
         if resp.clicked() {
             match tab {
                 Some(tb) => {
