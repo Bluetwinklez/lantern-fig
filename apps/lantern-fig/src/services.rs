@@ -475,7 +475,7 @@ pub fn mark_restoring(dir: &Path, on: bool) {
 }
 
 /// How this run starts.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
     /// The windows and tabs from last time open again.
     Restore,
