@@ -257,10 +257,15 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
     if app.ui.preferences {
         let mut open = true;
         window(tr("Preferences"), ctx).open(&mut open).show(ctx, |ui| {
-            // A small window (or a long language) must not push the dialog off the screen.
-            // The title bar and frame take about 70 points; a window that fits is not scrolled.
+            // A small window (or a long language) must not push the dialog off the screen: when the
+            // settings were taller than the window last frame they scroll; otherwise they lay out
+            // as they are, with no scroll area around them.
+            // The title bar and frame take about 70 points.
             let room = (ctx.content_rect().height() - 64.0).max(160.0);
-            egui::ScrollArea::vertical().max_height(room).auto_shrink([true, true]).show(ui, |ui| {
+            let measured = egui::Id::new("preferences_content_height");
+            let scrolls = ctx.data(|d| d.get_temp::<f32>(measured)).is_some_and(|h| h > room);
+            let mut body = |ui: &mut egui::Ui| {
+                let top = ui.next_widget_position().y;
                 ui.set_width(360.0);
                 let prefs = app.session.prefs.clone();
                 let mut toggles = vec![];
@@ -396,7 +401,13 @@ pub fn show(app: &mut FigApp, ctx: &Context) {
                         app.ui.agent_settings = true;
                     }
                 }
-            });
+                ctx.data_mut(|d| d.insert_temp(measured, ui.min_rect().bottom() - top));
+            };
+            if scrolls {
+                egui::ScrollArea::vertical().max_height(room).auto_shrink([true, true]).show(ui, &mut body);
+            } else {
+                body(ui);
+            }
         });
         if !open {
             app.ui.preferences = false;
