@@ -554,3 +554,6 @@ mod thumbnail_tests;
 
 #[cfg(test)]
 mod zip_cap_tests;
+
+#[cfg(test)]
+mod open_error_tests;

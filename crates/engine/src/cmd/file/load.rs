@@ -89,6 +89,47 @@ pub(super) fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or("Untitled").to_string()
 }
 
+/// The file's name with its extension, for a message ("photo.png").
+pub(super) fn file_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or("The file").to_string()
+}
+
+/// What a reader said about a file that would not open, in words that name the kind of file: the
+/// native reader's "not a valid Lantern Fig file" is right for a `.lfig` and wrong for a picture, a
+/// `.fig` or an SVG, and the picture decoder's own text carries raw bytes. Errors that already
+/// read well (and the one that offers higher import limits) pass through unchanged.
+pub(super) fn plain_open_error(e: EngineError, name: &str) -> EngineError {
+    let EngineError::Other(m) = &e else { return e };
+    let file = file_name(name);
+    let kind = ext(name);
+    let inner = m.strip_prefix("not a valid Lantern Fig file: ");
+    let is_image = matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "avif")
+        || lantern_fig_format::raw::is_extension(&kind);
+    let said = if is_image && inner.is_some_and(|i| i.starts_with("unsupported image")) {
+        let label = kind.to_ascii_uppercase();
+        format!("{file} is not a readable {label} picture: the file is damaged, cut short, or not really a {label}.")
+    } else if kind == "svg" && m.starts_with("SVG import failed") {
+        format!("{file} is not a readable SVG drawing: the file is damaged or cut short.")
+    } else if kind == "fig" && let Some(inner) = inner {
+        if inner.contains("too many") || inner.contains("too large") {
+            format!("{file} is too large or too complex to import as a .fig design file.")
+        } else {
+            format!("{file} is not a readable .fig design file: it is damaged or cut short.")
+        }
+    } else if lantern_fig_format::is_native_extension(&kind) && let Some(inner) = inner {
+        if inner.contains("not a ZIP archive") {
+            format!("{file} can't be opened: the file is cut short or damaged, so its contents can't be found.")
+        } else if inner.contains("is too large") {
+            format!("{file} can't be opened: its document part is damaged, or larger than Lantern Fig reads.")
+        } else {
+            return e;
+        }
+    } else {
+        return e;
+    };
+    EngineError::Other(said)
+}
+
 /// The counts the import report shows for a freshly loaded document.
 pub(super) fn import_summary(doc: &Document) -> Value {
     json!({"name": doc.name, "pages": doc.pages.len(), "layers": doc.nodes().filter(|n| !n.is_page()).count(), "images": doc.images.len()})
@@ -113,7 +154,7 @@ pub fn load_path(path: &str, variables: Option<&Value>) -> Result<(lantern_fig_f
 pub(super) fn load_path_with_budget(path: &str, variables: Option<&Value>, higher: bool) -> Result<(lantern_fig_format::Loaded, bool, bool)> {
     #[cfg(not(target_arch = "wasm32"))]
     if lantern_fig_format::is_native_extension(&ext(path))
-        && let Some(mut loaded) = crate::file_access::load_native_file(path, MAX_DOCUMENT_FILE)?
+        && let Some(mut loaded) = crate::file_access::load_native_file(path, MAX_DOCUMENT_FILE).map_err(|e| plain_open_error(e, path))?
     {
         if loaded.doc.name.is_empty() || loaded.doc.name == "Untitled" {
             loaded.doc.name = file_stem(path);
@@ -142,7 +183,10 @@ pub(super) fn load_with(
     images: lantern_fig_format::rest::ImageResolver,
     higher: bool,
 ) -> Result<(lantern_fig_format::Loaded, bool, bool)> {
-    let (mut loaded, rest, retryable) = load_any(bytes, name_hint, variables, images, higher)?;
+    if bytes.is_empty() {
+        return Err(EngineError::Other(format!("{} is empty: there is nothing in it to open.", file_name(name_hint))));
+    }
+    let (mut loaded, rest, retryable) = load_any(bytes, name_hint, variables, images, higher).map_err(|e| plain_open_error(e, name_hint))?;
     let notes = crate::components::break_component_cycles(&mut loaded.doc);
     loaded.repaired |= !notes.is_empty();
     loaded.issues.extend(notes);
