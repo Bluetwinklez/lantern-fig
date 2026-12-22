@@ -135,10 +135,10 @@ pub type DocResult<T> = Result<T, DocError>;
 
 /// The set of touched node ids, whether any layer is a mask (hit testing skips its mask checks
 /// without one) and the largest background blur radius (renders keep that much overlap between
-/// their bands), both worked out when first asked after a change. Never part of equality or
-/// serialisation.
+/// their bands), both worked out when first asked after a change, and where each page's layers may
+/// be hit. Never part of equality or serialisation.
 #[derive(Clone, Debug, Default)]
-pub struct Dirty(pub std::collections::BTreeSet<NodeId>, std::sync::OnceLock<bool>, std::sync::OnceLock<f64>);
+pub struct Dirty(pub std::collections::BTreeSet<NodeId>, std::sync::OnceLock<bool>, std::sync::OnceLock<f64>, geometry::ReachCache);
 
 impl Dirty {
     /// Record node `id` as touched (edited, added or removed).
@@ -146,6 +146,7 @@ impl Dirty {
         self.0.insert(id);
         self.1 = std::sync::OnceLock::new();
         self.2 = std::sync::OnceLock::new();
+        self.3 = geometry::ReachCache::default();
     }
 }
 
@@ -391,6 +392,11 @@ impl Document {
     /// The largest background blur or glass radius of any layer's effects (0 without any).
     pub fn max_backdrop_radius(&self) -> f64 {
         *self.dirty.2.get_or_init(|| self.nodes.values().flat_map(|n| n.effects.iter()).map(Effect::backdrop_radius).fold(0.0, f64::max))
+    }
+
+    /// Where the layers of `page` may be hit, from the second hit test since a change on.
+    pub(crate) fn page_reach(&self, page: NodeId) -> Option<std::sync::Arc<geometry::PageReach>> {
+        self.dirty.3.get(self, page)
     }
 
     /// Node ids touched so far (without clearing).

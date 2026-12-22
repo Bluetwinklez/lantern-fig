@@ -3,7 +3,9 @@
 
 use crate::color::{ImagePaint, Paint, PaintKind};
 use crate::{Document, Node, NodeId, NodeKind};
-use lantern_fig_geom::{BezPath, Point, Rect, Shape};
+use lantern_fig_geom::{Affine, BezPath, Point, Rect, Shape};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The node's outline in its local space (`None` for groups, booleans, text and pages, whose
 /// geometry comes from children or glyphs).
@@ -70,10 +72,10 @@ pub fn is_closed(n: &Node) -> bool {
 /// is hard to land on with the plain tolerance, so it gets a wider band (5 screen px for the usual 2 px tolerance).
 const STROKE_REACH: f64 = 2.5;
 
-/// Whether `pt` hits `n` itself; in `outline` mode (nothing filled on the canvas) a shape only where
+/// Whether `pt` hits `n` (at world transform `xf`) itself; in `outline` mode (nothing filled on the canvas) a shape only where
 /// its outline is.
-fn hits_node_itself(doc: &Document, id: NodeId, n: &Node, pt: Point, tol: f64, outline: bool, image: ImageCoverage) -> bool {
-    let inv = doc.world_transform(id).inverse();
+fn hits_node_itself(n: &Node, xf: Affine, pt: Point, tol: f64, outline: bool, image: ImageCoverage) -> bool {
+    let inv = xf.inverse();
     let lp = inv * pt;
     // Tolerance in local units (approximate under scale).
     let tol_l = tol;
@@ -157,13 +159,6 @@ pub type ImageCoverage<'a> = Option<&'a dyn Fn(&ImagePaint, &Node, Point) -> Opt
 /// compute results pass them in; `None` for the whole argument hit-tests operands everywhere.
 pub type BoolResult<'a> = Option<&'a dyn Fn(NodeId, &Node) -> Option<BezPath>>;
 
-/// With a result for boolean group `id`, whether `pt` hits it (`None`: no result, test operands).
-fn hits_result(doc: &Document, id: NodeId, n: &Node, pt: Point, tol: f64, result: BoolResult, outline: bool, image: ImageCoverage) -> Option<bool> {
-    let path = result.and_then(|f| f(id, n))?;
-    let lp = doc.world_transform(id).inverse() * pt;
-    Some(hits_path(n, &path, lp, tol, !outline && path.winding(lp) % 2 != 0, image))
-}
-
 fn near_path(path: &BezPath, p: Point, dist: f64) -> bool {
     use lantern_fig_geom::kurbo::ParamCurveNearest;
     path.segments().any(|s| s.nearest(p, 0.01).distance_sq <= dist * dist)
@@ -178,7 +173,8 @@ pub fn hit_leaf(doc: &Document, page: NodeId, pt: Point, tol: f64, result: BoolR
 /// [`hit_leaf`] with `opts` (a deep pick reaches through unfilled nested frames, see [`HitOpts::deep`]) and an `image` sampler (see [`ImageCoverage`]).
 pub fn hit_leaf_opts(doc: &Document, page: NodeId, pt: Point, tol: f64, result: BoolResult, opts: HitOpts, image: ImageCoverage) -> Option<NodeId> {
     let p = doc.node(page)?;
-    p.children.iter().rev().find_map(|c| hit_rec(doc, *c, pt, tol, 0, result, None, opts, image).filter(|_| !masked_out(doc, p, *c, pt)))
+    let scan = Scan { doc, pt, tol, result, also: None, opts, image, reach: doc.page_reach(page) };
+    p.children.iter().rev().find_map(|c| scan.hit(*c, Affine::IDENTITY, 0).filter(|_| !masked_out(doc, p, *c, pt)))
 }
 
 /// Whether child `c` of `parent` is masked at `pt`: a visible mask below it (the nearest mask
@@ -189,14 +185,17 @@ pub fn masked_out(doc: &Document, parent: &Node, c: NodeId, pt: Point) -> bool {
     }
     let below = parent.children.iter().position(|k| *k == c).and_then(|i| parent.children.get(..i)).unwrap_or(&[]);
     let mask = below.iter().rev().filter_map(|k| doc.node(*k).map(|n| (*k, n))).find(|(_, n)| n.is_mask);
-    mask.is_some_and(|(m, n)| n.visible && !covers(doc, m, n, pt, 0))
+    mask.is_some_and(|(m, n)| n.visible && !covers(doc, n, doc.world_transform(m), pt, 0))
 }
 
-/// Whether mask `id` draws at `pt` (its shape, or for a group or frame what its layers draw).
-fn covers(doc: &Document, id: NodeId, n: &Node, pt: Point, depth: usize) -> bool {
+/// Whether mask `n`, at world transform `xf`, draws at `pt` (its shape, or for a group or frame
+/// what its layers draw).
+fn covers(doc: &Document, n: &Node, xf: Affine, pt: Point, depth: usize) -> bool {
     depth < 512
-        && (hits_node_itself(doc, id, n, pt, 0.0, false, None)
-            || n.children.iter().any(|c| doc.node(*c).is_some_and(|k| k.visible && !k.is_mask && covers(doc, *c, k, pt, depth + 1))))
+        && (hits_node_itself(n, xf, pt, 0.0, false, None)
+            || n.children
+                .iter()
+                .any(|c| doc.node(*c).is_some_and(|k| k.visible && !k.is_mask && covers(doc, k, xf * k.transform, pt, depth + 1))))
 }
 
 /// Like [`hit_leaf`], but only within layer `root` (it included).
@@ -206,7 +205,7 @@ pub fn hit_in(doc: &Document, root: NodeId, pt: Point, tol: f64, result: BoolRes
 
 /// [`hit_in`] with `opts` (see [`hit_leaf_opts`]).
 pub fn hit_in_opts(doc: &Document, root: NodeId, pt: Point, tol: f64, result: BoolResult, opts: HitOpts, image: ImageCoverage) -> Option<NodeId> {
-    hit_rec(doc, root, pt, tol, 0, result, None, opts, image)
+    Scan { doc, pt, tol, result, also: None, opts, image, reach: doc.page_of(root).and_then(|page| doc.page_reach(page)) }.hit_root(root)
 }
 
 /// [`hit_leaf`] (or [`hit_in`] for a `root` that isn't a page) in outline mode: shapes are hit
@@ -215,9 +214,11 @@ pub fn hit_in_opts(doc: &Document, root: NodeId, pt: Point, tol: f64, result: Bo
 /// `also` is what outline mode draws besides the shapes: hidden layers are hit like the others
 /// when it shows them, and every layer on the edge of its box when it shows object bounds.
 pub fn hit_outlines(doc: &Document, root: NodeId, pt: Point, tol: f64, result: BoolResult, also: OutlineHits) -> Option<NodeId> {
+    let reach = doc.page_of(root).and_then(|page| doc.page_reach(page));
+    let scan = Scan { doc, pt, tol, result, also: Some(also), opts: HitOpts::default(), image: None, reach };
     match doc.node(root) {
-        Some(p) if p.is_page() => p.children.iter().rev().find_map(|c| hit_rec(doc, *c, pt, tol, 0, result, Some(also), HitOpts::default(), None)),
-        _ => hit_rec(doc, root, pt, tol, 0, result, Some(also), HitOpts::default(), None),
+        Some(p) if p.is_page() => p.children.iter().rev().find_map(|c| scan.hit(*c, Affine::IDENTITY, 0)),
+        _ => scan.hit_root(root),
     }
 }
 
@@ -228,9 +229,9 @@ pub struct OutlineHits {
     pub bounds: bool,
 }
 
-/// Whether `pt` is within `tol` of the edge of `n`'s box.
-fn on_box_edge(doc: &Document, id: NodeId, n: &Node, pt: Point, tol: f64) -> bool {
-    let lp = doc.world_transform(id).inverse() * pt;
+/// Whether `pt` is within `tol` of the edge of `n`'s box, at world transform `xf`.
+fn on_box_edge(n: &Node, xf: Affine, pt: Point, tol: f64) -> bool {
+    let lp = xf.inverse() * pt;
     let r = n.local_rect();
     r.inflate(tol, tol).contains(lp) && !(r.width() > 2.0 * tol && r.height() > 2.0 * tol && r.inflate(-tol, -tol).contains(lp))
 }
@@ -251,14 +252,15 @@ pub struct HitOpts {
 
 /// Whether `pt` hits `n` itself for a pick with `opts` ([`hits_node_itself`], but see
 /// [`HitOpts::deep`]).
-fn hits_self(doc: &Document, id: NodeId, n: &Node, pt: Point, tol: f64, outline: bool, opts: HitOpts, image: ImageCoverage) -> bool {
-    let see_through = opts.deep
+fn hits_self(scan: &Scan, n: &Node, xf: Affine) -> bool {
+    let outline = scan.also.is_some();
+    let see_through = scan.opts.deep
         && !outline
         && n.kind.is_frame_like()
         && !n.is_board_atom()
-        && !is_board(doc, n)
+        && !is_board(scan.doc, n)
         && !n.fills.iter().any(|f| f.visible && f.opacity > 0.0);
-    !see_through && hits_node_itself(doc, id, n, pt, tol, outline, image)
+    !see_through && hits_node_itself(n, xf, scan.pt, scan.tol, outline, scan.image)
 }
 
 /// Whether `n` sits on the page or directly in a section: a top-level frame, which a pick
@@ -267,52 +269,213 @@ fn is_board(doc: &Document, n: &Node) -> bool {
     n.parent.and_then(|p| doc.node(p)).is_none_or(|p| p.is_page() || matches!(p.kind, NodeKind::Section { .. }))
 }
 
-fn hit_rec(
-    doc: &Document,
-    id: NodeId,
-    pt: Point,
-    tol: f64,
-    depth: usize,
-    result: BoolResult,
-    also: Option<OutlineHits>,
-    opts: HitOpts,
-    image: ImageCoverage,
-) -> Option<NodeId> {
+/// Where a layer and everything it holds may be hit: a box in page coordinates, and how far it
+/// grows per unit of tolerance.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reach {
+    rect: Rect,
+    scale: f64,
+}
+
+/// The reach of a page's layers; one that isn't known (a boolean group's result comes from the
+/// caller) is missing, and so are the layers holding it.
+pub(crate) type PageReach = HashMap<NodeId, Reach>;
+
+/// Page reaches worked out since the last change ([`Document::page_reach`]). A page asked about
+/// once (`None`) is scanned as it is: a drag changes the document before every hit test, and
+/// measuring every layer for a single one gains nothing.
+#[derive(Debug, Default)]
+pub(crate) struct ReachCache(Mutex<BTreeMap<NodeId, Option<Arc<PageReach>>>>);
+
+impl Clone for ReachCache {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()))
+    }
+}
+
+impl ReachCache {
+    pub(crate) fn get(&self, doc: &Document, page: NodeId) -> Option<Arc<PageReach>> {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&page).cloned();
+        let reach = match known {
+            Some(Some(reach)) => return Some(reach),
+            Some(None) => Some(Arc::new(page_reach(doc, page))),
+            None => None,
+        };
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(page, reach.clone());
+        reach
+    }
+}
+
+/// The reach of every layer on `page`.
+fn page_reach(doc: &Document, page: NodeId) -> PageReach {
+    let mut out = PageReach::new();
+    for c in doc.node(page).into_iter().flat_map(|p| p.children.iter()) {
+        if let Some(n) = doc.node(*c) {
+            measure_reach(doc, *c, n, n.transform, 0, &mut out);
+        }
+    }
+    out
+}
+
+fn measure_reach(doc: &Document, id: NodeId, n: &Node, xf: Affine, depth: usize, out: &mut PageReach) -> Option<Reach> {
     if depth > 512 {
         return None;
     }
-    let n = doc.node(id)?;
-    let outline = also.is_some();
-    if (!n.visible && !also.is_some_and(|a| a.hidden)) || n.locked && !opts.locked {
-        return None;
-    }
-    if let NodeKind::Section { contents_hidden: true } = n.kind {
-        return hits_node_itself(doc, id, n, pt, tol, outline, image).then_some(id);
-    }
+    // A layer that clips is hit within its own shape only, whatever it holds.
     let clips = n.clip && n.kind.is_frame_like();
-    // Clipping follows the frame's shape, not its image's pixels.
-    if clips && !hits_node_itself(doc, id, n, pt, 0.0, false, None) {
-        return None;
-    }
-    // A boolean group is hit where its result is (without one: where an operand is). The leaf is
-    // the operand under the point, so a plain click still selects the group (see `select_target`)
-    // while a deep click, a double click or a selected sibling operand reaches the operand itself.
-    let in_result = if matches!(n.kind, NodeKind::BooleanOp { .. }) { hits_result(doc, id, n, pt, tol, result, outline, image) } else { None };
-    if in_result == Some(false) {
-        return None;
-    }
-    for c in n.paint_order().rev() {
-        if let Some(h) = hit_rec(doc, c, pt, tol, depth + 1, result, also, opts, image).filter(|_| !masked_out(doc, n, c, pt)) {
-            return Some(h);
+    let mut reach = own_reach(n, xf);
+    for c in &n.children {
+        let Some(k) = doc.node(*c) else { continue };
+        let kid = measure_reach(doc, *c, k, xf * k.transform, depth + 1, out);
+        if !clips {
+            reach = reach.zip(kid).map(|(a, b)| Reach { rect: a.rect.union(b.rect), scale: a.scale.max(b.scale) });
         }
     }
-    if in_result == Some(true)
-        || hits_self(doc, id, n, pt, tol, outline, opts, image)
-        || also.is_some_and(|a| a.bounds) && on_box_edge(doc, id, n, pt, tol)
-    {
-        return Some(id);
+    let reach = reach.filter(|r| r.scale.is_finite() && [r.rect.x0, r.rect.y0, r.rect.x1, r.rect.y1].iter().all(|v| v.is_finite()))?;
+    out.insert(id, reach);
+    Some(reach)
+}
+
+/// Where `n` alone, at world transform `xf`, may be hit ([`hits_node_itself`], [`on_box_edge`]):
+/// its box and the outline it is tested against, with its stroke.
+fn own_reach(n: &Node, xf: Affine) -> Option<Reach> {
+    let stroke = (n.stroke.max_weight().max(n.stroke.weight) / 2.0).max(0.0);
+    let rect = n.local_rect().abs();
+    let rect = match &n.kind {
+        NodeKind::BooleanOp { .. } => return None,
+        NodeKind::Group | NodeKind::Page { .. } | NodeKind::Text(_) | NodeKind::Slice => rect,
+        NodeKind::Line => rect.inflate(stroke, stroke),
+        NodeKind::Vector { network } => {
+            let net = drawn_network(network, n.corners.smoothing);
+            rect.union(net.fill_path().bounding_box()).union(net.stroke_path().bounding_box()).inflate(stroke, stroke)
+        }
+        _ => shape_path(n).map_or(rect, |path| rect.union(path.bounding_box())).inflate(stroke, stroke),
+    };
+    let [a, b, c, d, _, _] = xf.as_coeffs();
+    Some(Reach { rect: lantern_fig_geom::transform_rect_bbox(xf, rect), scale: (a.abs() + c.abs()).max(b.abs() + d.abs()) })
+}
+
+impl Reach {
+    /// Whether `pt` may hit it with tolerance `tol` (layer units, as the hit tests take it).
+    fn may_hit(&self, pt: Point, tol: f64) -> bool {
+        let r = self.rect;
+        // Rounding on the way down never drops a layer.
+        let slack = 1e-9 * (1.0 + r.x0.abs().max(r.y0.abs()).max(r.x1.abs()).max(r.y1.abs()));
+        let margin = tol.max(0.0) * STROKE_REACH * self.scale + slack;
+        r.inflate(margin, margin).contains(pt)
     }
-    None
+}
+
+/// One hit test: what is asked, with the reaches that rule layers out.
+struct Scan<'a> {
+    doc: &'a Document,
+    pt: Point,
+    tol: f64,
+    result: BoolResult<'a>,
+    /// Set in outline mode ([`hit_outlines`]).
+    also: Option<OutlineHits>,
+    opts: HitOpts,
+    image: ImageCoverage<'a>,
+    reach: Option<Arc<PageReach>>,
+}
+
+impl Scan<'_> {
+    /// Neither layer `id` nor anything it holds can be under the point.
+    fn misses(&self, id: NodeId) -> bool {
+        self.reach.as_ref().and_then(|r| r.get(&id)).is_some_and(|r| !r.may_hit(self.pt, self.tol))
+    }
+
+    /// With a result for boolean group `id`, whether the point hits it (`None`: no result, test
+    /// operands).
+    fn hits_result(&self, id: NodeId, n: &Node, xf: Affine) -> Option<bool> {
+        let path = self.result.and_then(|f| f(id, n))?;
+        let lp = xf.inverse() * self.pt;
+        Some(hits_path(n, &path, lp, self.tol, self.also.is_none() && path.winding(lp) % 2 != 0, self.image))
+    }
+
+    /// The layer under the point within `root`, wherever that is.
+    fn hit_root(&self, root: NodeId) -> Option<NodeId> {
+        self.hit_at(root, self.doc.node(root)?, self.doc.world_transform(root), 0)
+    }
+
+    /// The layer under the point within `id`, whose parent has world transform `parent`.
+    fn hit(&self, id: NodeId, parent: Affine, depth: usize) -> Option<NodeId> {
+        if self.misses(id) {
+            return None;
+        }
+        let n = self.doc.node(id)?;
+        self.hit_at(id, n, parent * n.transform, depth)
+    }
+
+    fn hit_at(&self, id: NodeId, n: &Node, xf: Affine, depth: usize) -> Option<NodeId> {
+        if depth > 512 {
+            return None;
+        }
+        let Self { pt, tol, also, opts, .. } = *self;
+        if (!n.visible && !also.is_some_and(|a| a.hidden)) || n.locked && !opts.locked {
+            return None;
+        }
+        if let NodeKind::Section { contents_hidden: true } = n.kind {
+            return hits_node_itself(n, xf, pt, tol, also.is_some(), self.image).then_some(id);
+        }
+        let clips = n.clip && n.kind.is_frame_like();
+        // Clipping follows the frame's shape, not its image's pixels.
+        if clips && !hits_node_itself(n, xf, pt, 0.0, false, None) {
+            return None;
+        }
+        // A boolean group is hit where its result is (without one: where an operand is). The leaf is
+        // the operand under the point, so a plain click still selects the group (see `select_target`)
+        // while a deep click, a double click or a selected sibling operand reaches the operand itself.
+        let in_result = if matches!(n.kind, NodeKind::BooleanOp { .. }) { self.hits_result(id, n, xf) } else { None };
+        if in_result == Some(false) {
+            return None;
+        }
+        for c in n.paint_order().rev() {
+            if let Some(h) = self.hit(c, xf, depth + 1).filter(|_| !masked_out(self.doc, n, c, pt)) {
+                return Some(h);
+            }
+        }
+        if in_result == Some(true) || hits_self(self, n, xf) || also.is_some_and(|a| a.bounds) && on_box_edge(n, xf, pt, tol) {
+            return Some(id);
+        }
+        None
+    }
+
+    /// Every layer under the point within `id` ([`layers_at_opts`]), whose parent has world
+    /// transform `parent`.
+    fn list(&self, id: NodeId, parent: Affine, depth: usize, out: &mut Vec<(NodeId, usize)>) {
+        if self.misses(id) {
+            return;
+        }
+        let Some(n) = self.doc.node(id) else { return };
+        if !n.visible || n.locked && !self.opts.locked || depth > 512 {
+            return;
+        }
+        let xf = parent * n.transform;
+        let clips = n.clip && n.kind.is_frame_like();
+        // Clipping follows the frame's shape, not its image's pixels.
+        if clips && !hits_node_itself(n, xf, self.pt, 0.0, false, None) {
+            return;
+        }
+        let at = out.len();
+        let whole = matches!(n.kind, NodeKind::BooleanOp { .. } | NodeKind::Section { contents_hidden: true });
+        if whole {
+            if self.hit_at(id, n, xf, depth).is_some() {
+                out.push((id, depth));
+            }
+            return;
+        }
+        for c in n.paint_order().rev() {
+            let before = out.len();
+            self.list(c, xf, depth + 1, out);
+            if out.len() > before && masked_out(self.doc, n, c, self.pt) {
+                out.truncate(before);
+            }
+        }
+        if out.len() > at || hits_node_itself(n, xf, self.pt, self.tol, false, self.image) {
+            out.insert(at, (id, depth));
+        }
+    }
 }
 
 /// Every visible, unlocked layer under `pt`: [`layers_at_opts`] with the default options.
@@ -334,50 +497,12 @@ pub fn layers_at_opts(
     opts: HitOpts,
     image: ImageCoverage,
 ) -> Vec<(NodeId, usize)> {
-    fn rec(
-        doc: &Document,
-        id: NodeId,
-        pt: Point,
-        tol: f64,
-        depth: usize,
-        result: BoolResult,
-        opts: HitOpts,
-        image: ImageCoverage,
-        out: &mut Vec<(NodeId, usize)>,
-    ) {
-        let Some(n) = doc.node(id) else { return };
-        if !n.visible || n.locked && !opts.locked || depth > 512 {
-            return;
-        }
-        let clips = n.clip && n.kind.is_frame_like();
-        // Clipping follows the frame's shape, not its image's pixels.
-        if clips && !hits_node_itself(doc, id, n, pt, 0.0, false, None) {
-            return;
-        }
-        let at = out.len();
-        let whole = matches!(n.kind, NodeKind::BooleanOp { .. } | NodeKind::Section { contents_hidden: true });
-        if whole {
-            if hit_rec(doc, id, pt, tol, depth, result, None, opts, image).is_some() {
-                out.push((id, depth));
-            }
-            return;
-        }
-        for c in n.paint_order().rev() {
-            let before = out.len();
-            rec(doc, c, pt, tol, depth + 1, result, opts, image, out);
-            if out.len() > before && masked_out(doc, n, c, pt) {
-                out.truncate(before);
-            }
-        }
-        if out.len() > at || hits_node_itself(doc, id, n, pt, tol, false, image) {
-            out.insert(at, (id, depth));
-        }
-    }
+    let scan = Scan { doc, pt, tol, result, also: None, opts, image, reach: doc.page_reach(page) };
     let mut out = Vec::new();
     if let Some(p) = doc.node(page) {
         for c in p.children.iter().rev() {
             let before = out.len();
-            rec(doc, *c, pt, tol, 0, result, opts, image, &mut out);
+            scan.list(*c, Affine::IDENTITY, 0, &mut out);
             if out.len() > before && masked_out(doc, p, *c, pt) {
                 out.truncate(before);
             }
@@ -630,3 +755,7 @@ pub fn snap_points(doc: &Document, id: NodeId) -> Vec<Point> {
         Point::new(b.x1, b.center().y),
     ]
 }
+
+#[cfg(test)]
+#[path = "hit_reach_tests.rs"]
+mod hit_reach_tests;
