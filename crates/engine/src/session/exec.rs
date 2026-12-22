@@ -70,6 +70,12 @@ impl Session {
     /// Run a command by id. Mutations become one undo step; a failure or panic leaves the document
     /// as it was.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if id == "file.import"
+            && let Some(edit) = self.import_ahead()
+        {
+            return edit?.apply(self, params);
+        }
         self.execute_with(id, params, |session, spec, params| (spec.run)(session, params))
     }
 

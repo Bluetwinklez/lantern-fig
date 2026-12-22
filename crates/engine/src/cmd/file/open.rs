@@ -71,6 +71,10 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     if string(p, "path").is_none()
         && let Some(d) = string(p, "data")
     {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(read) = s.read_ahead.open() {
+            return install_read(s, read?);
+        }
         return prepare_open_data(&d, p, variables.as_ref())?.install(s);
     }
     let path = req_string("file.open", p, "path")?;
@@ -78,14 +82,22 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(result) = open_existing(s, &path, boolean(p, "reload").unwrap_or(false)) {
         return result;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(read) = s.read_ahead.open() {
+        return install_read(s, read?);
+    }
     let plain = variables.is_none() && !boolean(p, "higherFigLimits").unwrap_or(false);
-    if let Some(read) = plain.then(|| s.read_ahead.opened.remove(&path)).flatten() {
-        let mut read = read?;
-        // Tabs are numbered in the order they open, not in the order they were read.
-        read.doc.assign_new_uid();
-        return read.install(s);
+    if let Some(read) = plain.then(|| s.read_ahead.document(&path)).flatten() {
+        return install_read(s, read?);
     }
     prepare_open_path(path, variables.as_ref(), boolean(p, "higherFigLimits").unwrap_or(false))?.install(s)
+}
+
+/// Install a file read before the command ran: tabs are numbered in the order they open, not in the
+/// order they were read.
+fn install_read(s: &mut Session, mut read: PreparedOpen) -> Result<Value> {
+    read.doc.assign_new_uid();
+    read.install(s)
 }
 
 fn open_existing(s: &mut Session, path: &str, reload: bool) -> Option<Result<Value>> {
@@ -172,48 +184,7 @@ impl PreparedOpen {
     }
 }
 
-/// Files read and decoded before the command that opens them runs, away from the UI thread:
-/// `file.open`, `file.recover` and `collab.recoverFile` take theirs from here instead of reading
-/// it again ([`Session::read_ahead`]). Each is used once.
-#[derive(Default)]
-pub struct ReadAhead {
-    opened: std::collections::HashMap<String, Result<PreparedOpen>>,
-    recovered: std::collections::HashMap<String, Result<lantern_fig_format::Loaded>>,
-}
-
-impl ReadAhead {
-    /// Read the document at `path` for `file.open`.
-    pub fn read_document(&mut self, path: &str) {
-        if !self.opened.contains_key(path) {
-            let read = crate::guard::run("file.open", || prepare_open_path(path.to_string(), None, false));
-            self.opened.insert(path.to_string(), read);
-        }
-    }
-
-    /// Read the recovery copy at `path` for `file.recover`.
-    pub fn read_recovery(&mut self, path: &str) {
-        if !self.recovered.contains_key(path) {
-            let read = crate::guard::run("file.recover", || super::recovered(path));
-            self.recovered.insert(path.to_string(), read);
-        }
-    }
-
-    /// The recovery copy at `path`: as read before, else read now.
-    pub(crate) fn recovered(&mut self, path: &str) -> Result<lantern_fig_format::Loaded> {
-        self.recovered.remove(path).unwrap_or_else(|| super::recovered(path))
-    }
-
-    /// How many files it holds.
-    pub fn len(&self) -> usize {
-        self.opened.len() + self.recovered.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-fn prepare_open_path(path: String, variables: Option<&Value>, higher: bool) -> Result<PreparedOpen> {
+pub(super) fn prepare_open_path(path: String, variables: Option<&Value>, higher: bool) -> Result<PreparedOpen> {
     // Stamped before reading: a change made during the read makes the next save refuse.
     crate::file_access::allow(&path, crate::file_access::Access::Read)?;
     let on_disk = crate::library::stat(&path).ok();
@@ -433,6 +404,11 @@ pub struct ImportDestination {
 impl ImportDestination {
     pub fn new(ds: &DocState, page: NodeId) -> Self {
         Self { uid: ds.uid, revision: ds.revision, doc: ds.doc.clone(), page, center: (ds.view.cx, ds.view.cy) }
+    }
+
+    /// The page it imports into.
+    pub(super) fn page(&self) -> NodeId {
+        self.page
     }
 
     pub fn current(&self, ds: &DocState) -> bool {

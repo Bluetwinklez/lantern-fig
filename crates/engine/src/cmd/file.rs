@@ -15,6 +15,7 @@ use super::{CommandSpec, ok};
 use crate::params::{bool_of, boolean, get, id, num, num_or, req_index, req_string, string, targets};
 use crate::{DocState, EngineError, Result, Session, bad, spec};
 
+mod ahead;
 mod app_layout;
 mod export;
 mod export_html;
@@ -44,7 +45,10 @@ pub(crate) use load::{load_fig_pasted, read_capped, recovered, recovered_documen
 pub use open::MAX_RECENT;
 #[cfg(not(target_arch = "wasm32"))]
 pub use open::{ImportDestination, ImportedEdit};
-pub use open::{PreparedOpen, ReadAhead, RefreshFailure};
+pub use ahead::ReadAhead;
+#[cfg(not(target_arch = "wasm32"))]
+pub use ahead::{Next, Work};
+pub use open::{PreparedOpen, RefreshFailure};
 #[cfg(test)]
 use open::append_pages;
 pub(crate) use open::open;

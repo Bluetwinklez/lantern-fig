@@ -835,6 +835,9 @@ pub fn specs() -> Vec<CommandSpec> {
             "{}  walks the system font folders again, for fonts installed while the app runs; the open document's auto-sizing text in the families that gained faces (new ones, or styles installed since) fits them (text.refit) → {added: [families that were unknown], refitted: [ids]}",
             true,
             |s, _| {
+                #[cfg(not(target_arch = "wasm32"))]
+                let rescan = s.read_ahead.fonts().unwrap_or_else(lantern_fig_text::rescan_system_fonts);
+                #[cfg(target_arch = "wasm32")]
                 let rescan = lantern_fig_text::rescan_system_fonts();
                 let refitted = crate::fonts::refit_open(s, None, Some(&rescan.changed));
                 Ok(json!({"added": rescan.added, "refitted": refitted}))

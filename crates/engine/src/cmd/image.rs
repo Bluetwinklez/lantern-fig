@@ -10,6 +10,8 @@ use crate::params::{f64_of, get, req_index, req_string, req_targets, string, tar
 use crate::{EngineError, Result, Session, bad, spec};
 
 mod vectorize;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use vectorize::{Traced, trace_ahead};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![

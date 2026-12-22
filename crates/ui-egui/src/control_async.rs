@@ -14,12 +14,12 @@ use base64::Engine as _;
 use egui::Context;
 use lantern_fig_doc::{ExportFormat, ExportSize, NodeId};
 use lantern_fig_engine::EngineError;
-use lantern_fig_engine::cmd::file::{BatchExport, CompletedNativeSave, PreparedExport, PreparedNativeSave, export_bytes, export_ids};
+use lantern_fig_engine::cmd::file::{Next, BatchExport, CompletedNativeSave, PreparedExport, PreparedNativeSave, export_bytes, export_ids};
 use lantern_fig_engine::file_access::Roots;
 use serde_json::{Value, json};
 
 use crate::FigApp;
-use crate::control::{ControlReply, ControlRequest, in_document};
+use crate::control::{ControlReply, ControlRequest, RequestGate, in_document};
 
 /// Start a desktop file job with the renderer's stack budget and the caller's file access roots.
 pub(crate) fn spawn_file_job<T: Send + 'static>(
@@ -56,6 +56,15 @@ struct QueuedSave {
     path: Option<String>,
 }
 
+/// A request whose slow part (reading and decoding a file, tracing an image, walking the font
+/// folders) a worker is doing; the command then runs on the UI thread with the result.
+struct Reading {
+    request: ControlRequest,
+    result: Receiver<Next>,
+    /// The file in front when it was asked for: a command that acts on it still does.
+    front: Option<u64>,
+}
+
 /// Completion channel for disk writes that need a UI-thread commit.
 pub(crate) struct AsyncControl {
     tx: Sender<DoneSave>,
@@ -65,6 +74,11 @@ pub(crate) struct AsyncControl {
     /// that one is committed, whichever tab is in front by then, under the file access roots the
     /// choice was made in (an agent's shortcut keeps its own).
     save_again: Vec<QueuedSave>,
+    /// At most one request's file is read at a time, and requests behind it wait: they may be
+    /// meant for what it opens.
+    reading: Option<Reading>,
+    /// The request whose worker is done: first in the queue, it runs next.
+    ready: Option<RequestGate>,
     pub(crate) auto_error: bool,
     pub(crate) auto_batch: std::collections::VecDeque<(u64, u64)>,
 }
@@ -72,7 +86,7 @@ pub(crate) struct AsyncControl {
 impl Default for AsyncControl {
     fn default() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        Self { tx, rx, in_flight: 0, save_again: Vec::new(), auto_error: false, auto_batch: Default::default() }
+        Self { tx, rx, in_flight: 0, save_again: Vec::new(), reading: None, ready: None, auto_error: false, auto_batch: Default::default() }
     }
 }
 
@@ -85,6 +99,7 @@ impl AsyncControl {
 /// Poll completed background saves on the UI thread, committing their saved state and delivering
 /// control replies without blocking.
 pub(crate) fn poll(app: &mut FigApp, ctx: &Context) {
+    poll_reading(app, ctx);
     let completed: Vec<DoneSave> = app.async_control.rx.try_iter().collect();
     if completed.is_empty() {
         return;
@@ -144,6 +159,77 @@ fn finish(app: &mut FigApp, done: DoneSave) {
         });
         if front < app.session.docs.len() {
             app.session.active = front;
+        }
+    }
+}
+
+/// The worker is done: its request goes to the front of the queue, to run with the result.
+fn poll_reading(app: &mut FigApp, ctx: &Context) {
+    let Some(Reading { mut request, result, front }) = app.async_control.reading.take() else { return };
+    let next = match result.try_recv() {
+        Ok(next) => Some(next),
+        Err(std::sync::mpsc::TryRecvError::Empty) => {
+            app.async_control.reading = Some(Reading { request, result, front });
+            return;
+        }
+        // Without a result the command does the work itself, and says what is wrong.
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+    };
+    app.session.read_ahead.set_next(next);
+    let opens = matches!(request.params.get("command").and_then(Value::as_str), Some("file.open" | "file.openRecent"));
+    if !opens && app.session.ds().ok().map(|d| d.uid) != front && request.params.get("document").is_none_or(Value::is_null) {
+        // Another tab came to the front meanwhile.
+        request.params["document"] = json!(front);
+    }
+    app.async_control.ready = Some(request.state.clone());
+    app.control_queue.insert(0, request);
+    ctx.request_repaint();
+}
+
+/// Test hook: a worker is reading for a request.
+#[cfg(test)]
+pub(crate) fn reading(app: &FigApp) -> bool {
+    app.async_control.reading.is_some()
+}
+
+/// Whether `r` waits: a file is being read for a request before it.
+pub(crate) fn waits_for_read(app: &FigApp, r: &ControlRequest) -> bool {
+    match &app.async_control.ready {
+        Some(ready) => !ready.is(&r.state),
+        None => app.async_control.reading.is_some(),
+    }
+}
+
+/// Whether `r` is the request a worker read for. It is out of the queue then: the ones behind it
+/// go on.
+pub(crate) fn resumes(app: &mut FigApp, r: &ControlRequest) -> bool {
+    let ours = app.async_control.ready.as_ref().is_some_and(|ready| ready.is(&r.state));
+    if ours {
+        app.async_control.ready = None;
+    }
+    ours
+}
+
+/// Start the slow part of `r` on a worker, when its command has one. `Some(r)`: it runs now.
+fn read_first(app: &mut FigApp, ctx: &Context, r: ControlRequest) -> Option<ControlRequest> {
+    if r.method != "engine.execute" {
+        return Some(r);
+    }
+    let Some(command) = r.params.get("command").and_then(Value::as_str) else { return Some(r) };
+    let params = r.params.get("params").cloned().unwrap_or_else(|| json!({}));
+    let roots = r.roots.clone().or_else(|| app.automation_roots.clone());
+    let work = lantern_fig_engine::file_access::confined(roots.as_ref(), || in_document(app, &r.params, |s| Ok(s.work_ahead(command, &params))));
+    let Ok(Some(work)) = work else { return Some(r) };
+    let front = app.session.ds().ok().map(|d| d.uid);
+    match spawn_file_job("lantern-fig-mcp-read", ctx, roots, work) {
+        Ok(result) => {
+            app.async_control.reading = Some(Reading { request: r, result, front });
+            None
+        }
+        // Without a worker the command reads for itself.
+        Err(err) => {
+            log::warn!("control read worker: {err}");
+            Some(r)
         }
     }
 }
@@ -263,7 +349,7 @@ pub(crate) fn try_dispatch(app: &mut FigApp, ctx: &Context, r: ControlRequest) -
         dispatch_export(app, ctx, r, command);
         return None;
     }
-    Some(r)
+    read_first(app, ctx, r)
 }
 
 /// The slow export command a control request runs (`engine.execute` of `file.export` or

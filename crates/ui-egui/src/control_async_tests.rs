@@ -174,3 +174,96 @@ fn a_save_as_with_a_path_waits_for_the_save_in_flight_like_a_save() {
     assert!(!crate::control_async::waits_for_save(&app, &req("file.saveAs", json!({}))), "no path: a dialog, not a write");
     assert!(!crate::control_async::waits_for_save(&app, &req("shape.rectangle", json!({}))));
 }
+
+/// Queue `calls` as `engine.execute` requests at once and draw one frame, which only starts the
+/// first one's worker; then draw until every one is answered.
+fn through_the_queue(u: &mut crate::layers_drag_tests::Ui, calls: Vec<(&str, Value)>, meanwhile: impl FnOnce(&mut FigApp)) -> Vec<Result<Value, String>> {
+    let mut answers = Vec::new();
+    for (i, (command, params)) in calls.into_iter().enumerate() {
+        let (reply, rx) = channel();
+        let params = json!({"command": command, "params": params});
+        u.app.control_queue.push(ControlRequest { roots: None, id: json!(i), method: "engine.execute".into(), params, reply, state: Default::default() });
+        answers.push(rx);
+    }
+    u.frame(vec![]);
+    assert!(crate::control_async::reading(&u.app), "the first request's work is on a worker");
+    meanwhile(&mut u.app);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut done = Vec::new();
+    for rx in answers {
+        loop {
+            if let Ok(reply) = rx.try_recv() {
+                done.push(reply.result);
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "answered");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            u.frame(vec![]);
+        }
+    }
+    done
+}
+
+fn png() -> String {
+    let mut out = std::io::Cursor::new(Vec::new());
+    let img = image::RgbaImage::from_fn(16, 16, |x, _| if x < 8 { image::Rgba([200, 30, 30, 255]) } else { image::Rgba([30, 30, 200, 255]) });
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+}
+
+#[test]
+fn a_file_opened_over_the_control_channel_is_read_on_a_worker_and_later_requests_act_on_it() {
+    let dir = std::env::temp_dir().join(format!("lantern-fig-control-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.lfig").to_string_lossy().into_owned();
+    let mut saved = Session::new();
+    saved.execute("shape.ellipse", &json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap();
+    saved.execute("file.saveAs", &json!({"path": path})).unwrap();
+    let mut u = crate::layers_drag_tests::Ui::new(Session::new());
+    let rect = json!({"x": 0, "y": 0, "width": 5, "height": 5});
+    let answers = through_the_queue(&mut u, vec![("file.open", json!({"path": path})), ("shape.rectangle", rect)], |app| {
+        assert_eq!(app.session.docs.len(), 1, "nothing opened before it is read");
+    });
+    assert_eq!(answers[0].as_ref().unwrap()["index"], 1);
+    assert!(answers[1].is_ok());
+    let s = &u.app.session;
+    assert_eq!((s.docs.len(), s.active, s.ds().unwrap().path.as_deref()), (2, 1, Some(path.as_str())));
+    assert_eq!(s.doc().unwrap().nodes().filter(|n| !n.is_page()).count(), 2, "the rectangle waited for the file");
+    let answers = through_the_queue(&mut u, vec![("file.open", json!({"path": dir.join("missing.lfig").to_string_lossy()}))], |_| {});
+    assert!(answers[0].is_err() && u.app.session.docs.len() == 2, "the command says what is wrong: {answers:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_import_lands_in_the_file_it_was_asked_for_even_when_that_changed_meanwhile() {
+    let mut u = crate::layers_drag_tests::Ui::new(Session::new());
+    let first = u.app.session.ds().unwrap().uid;
+    let import = json!({"data": png(), "name": "photo.png", "x": 0, "y": 0});
+    let photos = |app: &FigApp, uid: u64| app.session.docs.iter().find(|d| d.uid == uid).unwrap().doc.nodes().filter(|n| n.name == "photo").count();
+    let answers = through_the_queue(&mut u, vec![("file.import", import.clone())], |_| {});
+    assert!(answers[0].is_ok(), "{answers:?}");
+    assert_eq!(photos(&u.app, first), 1);
+    let answers = through_the_queue(&mut u, vec![("file.import", import)], |app| {
+        app.session.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 5, "height": 5})).unwrap();
+        app.session.execute("file.new", &json!({"name": "Other"})).unwrap();
+    });
+    assert!(answers[0].is_ok(), "{answers:?}");
+    let front = u.app.session.ds().unwrap().uid;
+    assert_eq!((photos(&u.app, first), photos(&u.app, front)), (2, 0));
+    assert_ne!(first, front, "the tab in front stays there");
+}
+
+#[test]
+fn tracing_an_image_on_a_worker_gives_what_the_command_gives() {
+    let place = |s: &mut Session| s.execute("file.import", &json!({"data": png(), "name": "photo.png", "x": 0, "y": 0})).unwrap()["id"].clone();
+    let mut s = Session::new();
+    let id = place(&mut s);
+    s.execute("image.vectorize", &json!({"ids": [id]})).unwrap();
+    let names = |s: &Session| s.doc().unwrap().nodes().map(|n| (n.name.clone(), n.width, n.height)).collect::<Vec<_>>();
+    let mut u = crate::layers_drag_tests::Ui::new(Session::new());
+    let id = place(&mut u.app.session);
+    let answers = through_the_queue(&mut u, vec![("image.vectorize", json!({"ids": [id]}))], |_| {});
+    assert!(answers[0].is_ok(), "{answers:?}");
+    assert_eq!(names(&u.app.session), names(&s));
+    assert!(u.app.session.undo().is_ok(), "one undo step");
+}

@@ -89,6 +89,12 @@ impl RequestGate {
         *self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Whether `other` is this same request's gate.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.state, &other.state)
+    }
+
     /// The flag [`abandon`](Self::abandon) sets, for a worker to watch.
     pub fn abandoned_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
         self.abandoned.clone()
@@ -572,7 +578,14 @@ pub fn background(app: &mut FigApp, ctx: &Context) {
         }
         let target = r.params.get("window").and_then(Value::as_u64).unwrap_or(app.windows.focused);
         if !app.windows.exists(target) {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::control_async::resumes(app, &r);
             let _ = r.reply.send(ControlReply { id: r.id, result: Err(format!("no window {target}")) });
+            continue;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::control_async::waits_for_read(app, &r) {
+            app.control_queue.push(r);
             continue;
         }
         let is_hidden = hidden(ctx, target) || stopped_drawing(app, ctx, target, now);
@@ -605,7 +618,11 @@ pub fn background(app: &mut FigApp, ctx: &Context) {
             let _ = r.reply.send(ControlReply { id: r.id, result: Err(error) });
             continue;
         }
-        if !r.begin() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let resumed = crate::control_async::resumes(app, &r);
+        #[cfg(target_arch = "wasm32")]
+        let resumed = false;
+        if !resumed && !r.begin() {
             continue;
         }
         // Outside a frame, so outside the frame's guard: within the window's swap, a panic still
@@ -622,6 +639,8 @@ pub fn background(app: &mut FigApp, ctx: &Context) {
             app.control_synthetic = before;
             res
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        app.session.read_ahead.set_next(None);
         // A preference the command changed (the interface size, the theme) applies as each
         // window's next frame begins; no frame's end-of-frame check ran here, so ask every window.
         if app.session.prefs != prefs {
@@ -826,8 +845,15 @@ fn route_queued(app: &mut FigApp, ctx: &Context, viewport: egui::ViewportId, now
             ctx.request_repaint_of(crate::windows::viewport(target));
             app.control_queue.push(r);
         } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::control_async::resumes(app, &r);
             let _ = r.reply.send(ControlReply { id: r.id, result: Err(format!("no window {target}")) });
         }
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::control_async::waits_for_read(app, &r) {
+        app.control_queue.push(r);
         return;
     }
     if r.method == "ui.screenshot" {
@@ -846,13 +872,23 @@ fn route_queued(app: &mut FigApp, ctx: &Context, viewport: egui::ViewportId, now
         app.control_queue.push(r);
         return;
     }
-    if !r.begin() {
+    // A request whose files a worker has read runs now; it began when the worker did.
+    #[cfg(not(target_arch = "wasm32"))]
+    let resumed = crate::control_async::resumes(app, &r);
+    #[cfg(target_arch = "wasm32")]
+    let resumed = false;
+    if !resumed && !r.begin() {
         return;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let Some(r) = crate::control_async::try_dispatch(app, ctx, r) else {
-        ctx.request_repaint();
-        return;
+    let r = if resumed {
+        r
+    } else {
+        let Some(r) = crate::control_async::try_dispatch(app, ctx, r) else {
+            ctx.request_repaint();
+            return;
+        };
+        r
     };
     // Every control-channel gesture is fenced from the user's system clipboard (the flag is
     // restored so a batch already in a frame's raw input keeps its own provenance).
@@ -860,6 +896,8 @@ fn route_queued(app: &mut FigApp, ctx: &Context, viewport: egui::ViewportId, now
     app.control_synthetic = true;
     let res = lantern_fig_engine::file_access::confined(r.roots.as_ref(), || handle(app, ctx, &r.method, &r.params));
     app.control_synthetic = before;
+    #[cfg(not(target_arch = "wasm32"))]
+    app.session.read_ahead.set_next(None);
     if r.method == "ui.input" && std::mem::take(&mut app.control_input_queued) {
         // The frame that applies the batch runs confined to its roots: a queued shortcut (Save)
         // must not reach a file outside them. Batches merged into one frame keep any roots given.

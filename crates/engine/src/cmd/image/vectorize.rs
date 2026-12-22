@@ -2,6 +2,8 @@
 //! Vectorize (`image.vectorize`): a layer's image fills traced into filled vector layers, one per
 //! colour, grouped in the layer's place ([`lantern_fig_pathops::trace`]).
 
+use std::sync::Arc;
+
 use lantern_fig_color::{Color, Paint, PaintKind};
 use lantern_fig_doc::{Document, Node, NodeId, NodeKind, VectorNetwork};
 use lantern_fig_geom::{Affine, BezPath, Rect, Shape};
@@ -38,9 +40,19 @@ pub fn vectorize(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(n) = ids.iter().filter_map(|i| doc.node(*i)).find(|n| super::top_image_fill(n).is_none()) {
         return Err(EngineError::Disabled(CMD.into(), format!("“{}” has no image fill to vectorize", n.name)));
     }
+    // Traced on a worker already, unless the document changed since.
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut ahead = {
+        let doc = s.ds()?.doc.clone();
+        s.read_ahead.traced().filter(|t| Arc::ptr_eq(&t.doc, &doc) && (t.colors, t.detail) == (colors, detail)).map(|t| t.shapes).unwrap_or_default()
+    };
     let mut groups = Vec::new();
     for id in ids {
-        let shapes = traced(s.doc()?, id, colors, detail)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let done = ahead.remove(&id);
+        #[cfg(target_arch = "wasm32")]
+        let done = None;
+        let shapes = done.unwrap_or_else(|| traced(s.doc()?, id, colors, detail))?;
         let doc = s.doc_mut()?;
         let original = doc.get(id)?.clone();
         let parent = original.parent.ok_or_else(|| bad(CMD, "can't vectorize a page"))?;
@@ -73,6 +85,30 @@ pub fn vectorize(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"ids": groups}))
 }
 
+/// The shapes a layer's image traces into, with their fills.
+type Shapes = Vec<(BezPath, Paint)>;
+
+/// Layers of `doc` traced before the command ran.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Traced {
+    doc: Arc<Document>,
+    colors: usize,
+    detail: f64,
+    shapes: std::collections::HashMap<NodeId, Result<Shapes>>,
+}
+
+/// The tracing `image.vectorize` with `p` would do, for a worker (`None`: it will refuse `p`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn trace_ahead(s: &Session, p: &Value) -> Option<impl FnOnce() -> Traced + Send + 'static + use<>> {
+    let ids = req_targets(CMD, s, p).ok()?;
+    let (colors, detail) = options(p).ok()?;
+    let doc = s.ds().ok()?.doc.clone();
+    Some(move || {
+        let shapes = ids.into_iter().map(|id| (id, crate::guard::run(CMD, || traced(&doc, id, colors, detail)))).collect();
+        Traced { doc, colors, detail, shapes }
+    })
+}
+
 /// What a layer's fills draw in: its own shape, or its box for frames and the like.
 fn shape_kind(k: &NodeKind) -> NodeKind {
     match k {
@@ -82,7 +118,7 @@ fn shape_kind(k: &NodeKind) -> NodeKind {
 }
 
 /// The shapes `id`'s image fills trace into, in its own coordinates, bottom first, with their fills.
-fn traced(doc: &Document, id: NodeId, colors: usize, detail: f64) -> Result<Vec<(BezPath, Paint)>> {
+fn traced(doc: &Document, id: NodeId, colors: usize, detail: f64) -> Result<Shapes> {
     let n = doc.get(id)?;
     // The layer alone in its own box, as its image fills draw it: no strokes, effects or opacity.
     let mut scratch = Document::new("");
