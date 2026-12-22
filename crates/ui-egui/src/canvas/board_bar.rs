@@ -324,7 +324,7 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
 
 /// A floating bar `size` big where `ui` starts (its shadow, panel and border); its rect.
 pub(crate) fn bar(ui: &mut Ui, size: egui::Vec2, t: &Tokens) -> Rect {
-    let (rect, _) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::CLICK);
     a11y::container_bounds(ui, rect);
     let p = ui.painter();
     p.rect_filled(rect.expand(2.0).translate(vec2(0.0, 1.0)), CornerRadius::same(12), Color32::from_black_alpha(18));
