@@ -369,6 +369,24 @@ fn catalogs_have_known_keys_and_matching_placeholders() {
     }
 }
 
+/// A string without a translation is left out of a catalog (it shows in English and counts as missing);
+/// a copy of the English text would hide the gap. Short terms and key names can be the same in
+/// both languages, sentences can't.
+#[test]
+fn no_catalog_passes_an_english_sentence_off_as_a_translation() {
+    for lang in LANGS.iter().filter(|l| l.code != "en") {
+        for (k, t) in lang.ui() {
+            let text: String = k.split('{').enumerate().map(|(i, part)| if i == 0 { part } else { part.split_once('}').map_or("", |p| p.1) }).collect();
+            let words = text.split(|c: char| !c.is_alphabetic() && c != '\'').filter(|w| w.chars().count() >= 2).count();
+            if words >= 4
+                && let Text::Plain(s) = t
+            {
+                assert_ne!(k, s, "{}: copied from English: leave it out until it is translated", lang.code);
+            }
+        }
+    }
+}
+
 /// What each language lacks: UI strings, command labels and menu wordings that read as in English
 /// because neither its catalog nor the one it overlays has them. It prints them and always passes.
 #[test]

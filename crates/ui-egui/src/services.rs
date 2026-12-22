@@ -244,6 +244,11 @@ impl Wake for RepaintWaker {
     }
 }
 
+/// What a system file dialog calls the files it lists: opening several kinds at once, and saving one.
+pub fn file_filter_names() -> (&'static str, &'static str) {
+    (i18n::tr("Supported files"), i18n::tr("File"))
+}
+
 /// No-op services (tests, headless screenshots).
 pub struct NoServices;
 

@@ -9,6 +9,14 @@
 name = "English"
 
 [ui]
+"Report a problem" = "Report a problem"
+"Lantern Fig releases" = "Lantern Fig releases"
+"Lantern app launcher" = "Lantern app launcher"
+"The export stopped before it finished: try again" = "The export stopped before it finished: try again"
+"Outside sRGB" = "Outside sRGB"
+"sRGB screens and files can't show this Display P3 color: the canvas shows the nearest sRGB color, P3 exports keep it" = "sRGB screens and files can't show this Display P3 color: the canvas shows the nearest sRGB color, P3 exports keep it"
+"Internal error (please report): {error}" = "Internal error (please report): {error}"
+"Supported files" = "Supported files"
 "Exported {name} at {size} pixels: the layer is too small for the size asked for" = "Exported {name} at {size} pixels: the layer is too small for the size asked for"
 "The canvas can't be drawn: {error}" = "The canvas can't be drawn: {error}"
 "Clip" = "Clip"

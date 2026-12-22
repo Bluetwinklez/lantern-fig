@@ -630,7 +630,7 @@ fn save_filters<'a>(exts: &'a [&'a str]) -> Vec<(&'static str, &'a [&'a str])> {
     if exts == [lantern_fig_format::EXTENSION, lantern_fig_format::LEGACY_EXTENSION, "fig"] {
         vec![("Lantern Fig", &exts[..2]), (lantern_fig_ui_egui::i18n::tr(".fig (experimental)"), &exts[2..])]
     } else {
-        vec![("File", exts)]
+        vec![(lantern_fig_ui_egui::file_filter_names().1, exts)]
     }
 }
 
@@ -675,7 +675,7 @@ impl Services for Desktop {
     }
 
     fn pick_open(&mut self, title: &str, exts: &[&str]) -> DialogFuture {
-        let pick = picked(self.dialog_in_last_folder(title).add_filter("Supported files", exts).pick_file());
+        let pick = picked(self.dialog_in_last_folder(title).add_filter(lantern_fig_ui_egui::file_filter_names().0, exts).pick_file());
         remembering(self.last_folder.clone(), pick, false)
     }
     fn pick_save(&mut self, title: &str, name: &str, exts: &[&str]) -> DialogFuture {

@@ -616,7 +616,7 @@ pub(crate) fn export_progress(app: &mut FigApp, ctx: &egui::Context) {
             app.toast(tr("Export cancelled"));
         }
         Ok(Err(error)) => app.failed(if flight.single { "file.export" } else { "file.exportLayers" }, &error),
-        Err(TryRecvError::Disconnected) => app.show_error("Export worker stopped".into()),
+        Err(TryRecvError::Disconnected) => app.show_error(tr("The export stopped before it finished: try again").to_string()),
         Err(TryRecvError::Empty) => {
             let (done, total) = *flight.progress.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             app.ui.export_flight = Some(flight);

@@ -146,7 +146,7 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
     let size = vec2(1120.0_f32.min(screen.width() - 64.0).max(560.0), 700.0_f32.min(screen.height() - 96.0).max(320.0));
     let mut open = true;
     let mut action = None;
-    egui::Window::new("Review and merge")
+    egui::Window::new(tr("Review and merge"))
         .id(Id::unique("branch_review_window"))
         .title_bar(false)
         .collapsible(false)

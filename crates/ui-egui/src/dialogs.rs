@@ -158,7 +158,7 @@ fn about_body(ui: &mut egui::Ui, t: &Tokens) {
             if crate::channel::is_nightly() {
                 let build = crate::channel::describe();
                 ui.label(RichText::new(build).color(t.text_secondary).font(regular(11.0)));
-                ui.hyperlink_to("Report a problem", "https://github.com/Bluetwinklez/lantern-fig/issues/new/choose");
+                ui.hyperlink_to(tr("Report a problem"), "https://github.com/Bluetwinklez/lantern-fig/issues/new/choose");
             }
         });
     });
@@ -168,8 +168,8 @@ fn about_body(ui: &mut egui::Ui, t: &Tokens) {
     ));
     ui.add_space(8.0);
     ui.hyperlink_to("github.com/Bluetwinklez/lantern-fig", REPO_URL);
-    ui.hyperlink_to("Lantern Fig releases", format!("{REPO_URL}/releases"));
-    ui.hyperlink_to("Lantern app launcher", "https://github.com/Bluetwinklez/lantern");
+    ui.hyperlink_to(tr("Lantern Fig releases"), format!("{REPO_URL}/releases"));
+    ui.hyperlink_to(tr("Lantern app launcher"), "https://github.com/Bluetwinklez/lantern");
     ui.add_space(8.0);
     ui.label(
         RichText::new(tr("Dual-licensed MIT OR Apache-2.0. Made by the Lantern team and community.")).color(t.text_secondary).font(regular(11.0)),

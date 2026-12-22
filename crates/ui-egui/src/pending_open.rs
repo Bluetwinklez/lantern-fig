@@ -308,7 +308,7 @@ pub fn pending_opens(app: &mut FigApp, ctx: &egui::Context) {
                     working = true;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    app.show_error(format!("{}: file worker stopped", job.pending.label));
+                    app.show_error(crate::unreadable(&job.pending.label));
                     ctx.request_repaint();
                     return;
                 }

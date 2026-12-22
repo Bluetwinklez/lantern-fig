@@ -1394,10 +1394,10 @@ fn gamut_warning(ui: &mut Ui, t: &Tokens) {
         ui.add_space(16.0);
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
         icons::paint(ui.painter(), r, Icon::GamutWarning, t.icon_secondary);
-        widgets::label(ui, "Outside sRGB", t.text_secondary);
+        widgets::label(ui, tr("Outside sRGB"), t.text_secondary);
     })
     .response
-    .tip("sRGB screens and files can't show this Display P3 color: the canvas shows the nearest sRGB color, P3 exports keep it");
+    .tip(tr("sRGB screens and files can't show this Display P3 color: the canvas shows the nearest sRGB color, P3 exports keep it"));
 }
 
 /// The layer (and character, for a text range) whose fill the picker edits, when it is one layer's
