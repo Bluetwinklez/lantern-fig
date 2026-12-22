@@ -153,6 +153,32 @@ impl Desktop {
     }
 }
 
+/// The display language the user set apart from the language list: the first entry of
+/// `HKCU\Control Panel\Desktop\PreferredUILanguages`, which Windows writes when one is chosen. `None`
+/// when none is set (then the list's first language is the display language) or `reg.exe` fails.
+#[cfg(target_os = "windows")]
+fn windows_display_language() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW: no console flashes up for a GUI app.
+    let out = std::process::Command::new("reg")
+        .args(["query", r"HKCU\Control Panel\Desktop", "/v", "PreferredUILanguages"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    first_of_reg_multi_sz(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The first entry of the `REG_MULTI_SZ` value `reg query` prints (`PreferredUILanguages    REG_MULTI_SZ
+/// en-US\0tr-TR`): the entries are separated by a literal `\0`.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn first_of_reg_multi_sz(output: &str) -> Option<String> {
+    let line = output.lines().find(|l| l.contains("REG_MULTI_SZ"))?;
+    let (_, data) = line.split_once("REG_MULTI_SZ")?;
+    let first = data.trim().split("\\0").next()?.trim();
+    (!first.is_empty()).then(|| first.to_string())
+}
+
 /// The system's preferred interface languages, most preferred first, comma-separated
 /// ("nl-NL,de-DE,en-US"): Windows' language list, macOS's AppleLanguages, `LANGUAGE` and the
 /// locale variables elsewhere. The UI shows the first language in the list that has a catalog.
@@ -162,6 +188,12 @@ impl Desktop {
 fn system_language() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
+        // The display language comes first: one chosen apart from the language list (Settings,
+        // "Windows display language", or `Set-WinUILanguageOverride`) is not the list's first
+        // entry, and the list's order follows the regional format (tr-TR on an en-US display).
+        if let Some(display) = windows_display_language() {
+            return Some(display);
+        }
         windows::System::UserProfile::GlobalizationPreferences::Languages()
             .and_then(|l| l.GetAt(0))
             .map(|s| s.to_string())

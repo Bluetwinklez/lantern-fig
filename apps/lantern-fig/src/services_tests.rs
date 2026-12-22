@@ -178,3 +178,15 @@ fn links_in_the_interface_open_in_the_browser() {
     assert!(!eframe.is_empty(), "the app depends on eframe");
     assert!(eframe.iter().any(|l| l.contains("\"links\"")), "eframe is built with `links`: {eframe:?}");
 }
+
+/// The display language is read from what `reg query` prints for PreferredUILanguages, not from the
+/// language list (which follows the regional format).
+#[test]
+fn the_display_language_override_is_the_first_entry_of_the_registry_value() {
+    use crate::services::first_of_reg_multi_sz;
+    let out = "\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\r\n    PreferredUILanguages    REG_MULTI_SZ    en-US\\0tr-TR\r\n\r\n";
+    assert_eq!(first_of_reg_multi_sz(out).as_deref(), Some("en-US"));
+    assert_eq!(first_of_reg_multi_sz("    PreferredUILanguages    REG_MULTI_SZ    de-DE").as_deref(), Some("de-DE"));
+    assert_eq!(first_of_reg_multi_sz("ERROR: The system was unable to find the specified registry key or value."), None);
+    assert_eq!(first_of_reg_multi_sz("    PreferredUILanguages    REG_MULTI_SZ    "), None);
+}
