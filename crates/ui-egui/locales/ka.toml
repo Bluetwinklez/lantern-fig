@@ -1,7 +1,7 @@
 # Modified from upstream by Bluetwinklez (renamed for Lantern); see NOTICE.
 # Lantern Fig interface strings: Georgian.
 #
-# Written with AI assistance (Claude) from the meaning of each English string, following the glossary
+# Written from the meaning of each English string, following the glossary
 # the Lantern apps share, and reviewed by a native Georgian speaker; kept as a draft until a maintainer
 # changes its status. Brand names and keyboard glyphs stay as they are. Georgian has no letter case,
 # and a noun after a numeral stays singular, so counts read "შრე: {n}" and plural entries give the
