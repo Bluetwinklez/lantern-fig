@@ -34,15 +34,5 @@
       "last_commit": "2026-10-10T01:04:13Z"
     }
   ],
-  "models": [
-    {
-      "id": "anthropic/claude-opus/5.5",
-      "company": "Anthropic",
-      "model": "Claude Opus",
-      "version": "5.5",
-      "commits": 81,
-      "lines_added": 83824,
-      "lines_deleted": 6210
-    }
-  ]
+  "models": []
 }
