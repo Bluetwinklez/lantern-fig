@@ -52,18 +52,16 @@ environment refuses them (0 steps) and no release is created. The `version` inpu
 
 ## The default server
 
-Share ▸ Online uses the server in Preferences, which starts as the public one built into the app
-(`lantern_fig_engine::live::DEFAULT_SERVER`). Distributions that would rather not ship that default
-set `LANTERN_FIG_DEFAULT_SERVER` when building: to their own server's address (`wss://host/`), or to
-nothing for a build with no default, where online sharing stays off until the user enters a
-server (sharing on the local network works either way):
+Share ▸ Online uses the server in Preferences, which starts as the one built into the app
+(`lantern_fig_engine::live::DEFAULT_SERVER`). That is empty unless you set
+`LANTERN_FIG_DEFAULT_SERVER` when building, so online sharing stays off until the user enters a
+server (sharing on the local network works either way). To ship one, build with its address:
 
 ```sh
-LANTERN_FIG_DEFAULT_SERVER= cargo build --release -p lantern-fig          # no default server
 LANTERN_FIG_DEFAULT_SERVER=wss://design.example.org/ cargo build --release -p lantern-fig
 ```
 
-The release workflow leaves it unset. The public server's terms are in
+The release workflow leaves it unset. A terms text to adapt for a public server is in
 [`online-sharing-terms.md`](online-sharing-terms.md).
 
 ## The default font

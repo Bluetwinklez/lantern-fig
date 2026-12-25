@@ -1,19 +1,21 @@
-# Online sharing through the default server: terms and privacy
+# Terms and privacy text for a public sharing server
 
-> **Last updated:** 2026-12-02 · Applies to the public Lantern Fig collaboration server at
-> `collab.craftapps.dev`, which the app uses for **Share ▸ Online** unless you set another server
-> in Preferences. It does not apply to servers other people run, or to sharing on your local
-> network, which involves no server.
+> **This is a template, not the terms of a running service.** Lantern Fig ships without a sharing
+> server: **Share ▸ Online** stays off until you enter one in Preferences. If you run a public
+> [`lantern-fig-server`](server.md), adapt the text below and replace the `[bracketed]` parts. If
+> you use someone else's server, their terms apply. Sharing on your local network involves no server.
+
+Applies to the Lantern Fig collaboration server at `[server address]`.
 
 Lantern Fig works without this service. You only use it when you choose Share ▸ Online, join a file
 someone shared that way, or open Home ▸ Online. By doing so you agree to what follows. If you
-don't, don't use the default server: share on your local network, or run your own
+don't, don't use this server: share on your local network, or run your own
 [`lantern-fig-server`](server.md).
 
 ## Who runs it
 
-The Lantern Fig project operates the server. Contact: **hello@github.com/Bluetwinklez/lantern** (questions, removal
-requests, abuse reports).
+`[operator]` operates the server. Contact: `[contact address]` (questions, removal requests, abuse
+reports).
 
 ## It is a preview, offered as is
 
@@ -82,4 +84,4 @@ are no accounts, tell us the file's link or code so we can find it.
 ## Changes
 
 These terms can change; the date at the top shows when they last did. Continuing to use the
-default server after a change means you accept it.
+server after a change means you accept it.

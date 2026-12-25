@@ -185,7 +185,7 @@ someone in, so keep it off on a server open to anyone.
   only published, or shared with links that have no code, aren't listed. The list names each file,
   when it last changed and how many people are in it, most recently changed first (at most 500).
 - **In the app.** Home ▸ Online asks the server in **Preferences ▸ Server for online sharing** for
-  its list each time it opens (not the public server Lantern Fig ships with, which keeps none) and
+  its list each time it opens and
   shows it below your own online files, under **Shared by your team on …**. Clicking a row joins
   the file. Scripts and agents read it from `collab.files {refresh: true}` (`team`).
 - **Links without a secret.** A file of the list is named by the server and the file:
@@ -902,11 +902,8 @@ sudo systemctl start lantern-fig-server
 
 - **Not end-to-end encrypted.** TLS (from the reverse proxy) protects files on their way to and from
   the server; on the server they are stored unencrypted, so the operator and anyone who can read
-  the data directory can read every file. Tell the people who publish to your server so (the
-  README's [Privacy and online sharing](../README.md#privacy-and-online-sharing) says it for the
-  default public server, which a build can replace or leave out with `LANTERN_FIG_DEFAULT_SERVER`
-  ([releasing](releasing.md#the-default-server)), and whose terms are [online-sharing-terms.md](online-sharing-terms.md): a
-  starting point for your own), and set `operator_contact` and `terms_url` on a public one.
+  the data directory can read every file. Tell the people who publish to your server so
+  ([online-sharing-terms.md](online-sharing-terms.md) is a starting point for your terms), and set `operator_contact` and `terms_url` on a public one.
 - **Access** is a share link (128-bit random token) per file and access level, an owner token
   (128-bit) per file published without the key, or the server key (128-bit) for managing files.
   Tokens are stored as SHA-256 hashes and every comparison runs in constant time; revoking a link
